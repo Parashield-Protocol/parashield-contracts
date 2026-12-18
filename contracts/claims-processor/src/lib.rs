@@ -241,6 +241,10 @@ pub enum Error {
     InvalidToken = 42,
     /// No guardian configuration is awaiting approval.
     NoPendingGuardianConfig = 43,
+    /// The product requires identity verification and the claim is not verified (#957).
+    IdentityNotVerified = 44,
+    /// The pending claim queue is full; retry after existing claims are processed (#958).
+    PendingQueueFull = 45,
 }
 
 /// Approximate Stellar ledger close time in seconds, used to convert
@@ -2370,17 +2374,15 @@ impl ClaimsProcessor {
     /// status and the payout is held for `delay_seconds` before becoming
     /// claimable. This gives the protocol a window to catch fraud or errors
     /// before funds leave the pool. `0` restores immediate payout behavior.
-    pub fn set_payout_delay(env: Env, admin: Address, delay_seconds: i64) {
+    pub fn set_payout_delay(env: Env, admin: Address, delay_seconds: u64) {
         Self::require_admin(&env, &admin);
-        // Reject negative delays (issue: ClaimsProcessor allows negative payout delay)
-        if delay_seconds < 0 {
-            panic_with_error!(&env, Error::InvalidInput);
-        }
-        const MAX_PAYOUT_DELAY: i64 = 365 * 24 * 60 * 60; // 365 days
+        // #960: the parameter is unsigned, so there is no negative case to reject.
+        // The range check is the only validation needed.
+        const MAX_PAYOUT_DELAY: u64 = 365 * 24 * 60 * 60; // 365 days
         if delay_seconds > MAX_PAYOUT_DELAY {
             panic_with_error!(&env, Error::PayoutDelayTooLong);
         }
-        let delay_u64 = delay_seconds as u64;
+        let delay_u64 = delay_seconds;
         env.storage().instance().set(&StorageKey::PayoutDelay, &delay_u64);
         env.events().publish(
             (Symbol::new(&env, "payout_delay_set"),),
@@ -2512,6 +2514,12 @@ impl ClaimsProcessor {
         let mut claim: Claim = env.storage().persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
+
+        // #957: payout is refused until identity is verified, when the product requires it.
+        let policy_engine_id = Self::policy_engine(&env);
+        let policy = parashield_policy_engine::PolicyEngineClient::new(&env, &policy_engine_id)
+            .get_policy(&claim.policy_id);
+        Self::assert_identity_satisfied(&env, policy.product_id, &claim);
 
         let payout_ready_at = claim.payout_ready_at
             .unwrap_or_else(|| panic_with_error!(&env, Error::PayoutDelayNotElapsed));
@@ -2928,6 +2936,7 @@ impl ClaimsProcessor {
         if claim.claimant != policy.policyholder {
             panic_with_error!(env, Error::Unauthorized);
         }
+        Self::assert_identity_satisfied(env, policy.product_id, claim);
         let policy_engine: Address = env.storage().instance()
             .get(&StorageKey::PolicyEngine)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
@@ -3053,10 +3062,15 @@ impl ClaimsProcessor {
 
     /// Append `claim_id` to `PendingClaims` if not already present (preserves FIFO order and uniqueness).
     fn add_to_pending(env: &Env, claim_id: u128) {
+        // #958: the queue is rewritten in full on every change, so its size is capped.
+        const MAX_PENDING_CLAIMS: u32 = 500;
         let mut pending: Vec<u128> = env.storage().instance()
             .get(&StorageKey::PendingClaims)
             .unwrap_or_else(|| Vec::new(env));
         if pending.first_index_of(claim_id).is_none() {
+            if pending.len() >= MAX_PENDING_CLAIMS {
+                panic_with_error!(env, Error::PendingQueueFull);
+            }
             pending.push_back(claim_id);
             env.storage().instance().set(&StorageKey::PendingClaims, &pending);
         }
@@ -3074,6 +3088,17 @@ impl ClaimsProcessor {
 
 
     /// Panic unless `caller` is a registered keeper and authorizes the call.
+    /// #957: when a product has an identity requirement, the claim must be verified.
+    fn assert_identity_satisfied(env: &Env, product_id: u128, claim: &Claim) {
+        let required = env
+            .storage()
+            .instance()
+            .has(&StorageKey::IdentityRequirement(product_id));
+        if required && !claim.identity_verified {
+            panic_with_error!(env, Error::IdentityNotVerified);
+        }
+    }
+
     fn require_keeper(env: &Env, caller: &Address) {
         let authorized: bool = env.storage().persistent()
             .get(&StorageKey::Keeper(caller.clone()))
