@@ -84,9 +84,8 @@ pub struct BatchBuyItem {
 pub struct CreateProductParams {
     /// Product name — stored as `String` to support names longer than Symbol's
     /// ~32-character limit, e.g. "Crop Insurance – Kisumu Rainfall" (#804).
-    /// Uniqueness is an exact byte comparison: it is case-sensitive and does
-    /// not normalize Unicode, so e.g. "Crop" and "crop" are different names
-    /// (issue #850).
+        /// Uniqueness uses lowercase NFKC normalization; the original spelling is
+        /// retained for display.
     pub name: String,
     pub category: Symbol,
     pub oracle_key: Symbol,
@@ -250,6 +249,30 @@ pub struct AdminActionCancelled {
 pub struct ContractUpgraded {
     pub old_version: u32,
     pub new_version: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GuardiansUpdated {
+    pub guardians: Vec<Address>,
+    pub threshold: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UpgradeApproved {
+    pub new_wasm_hash: soroban_sdk::BytesN<32>,
+    pub approver: Address,
+    pub approvals: u32,
+    pub threshold: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingUpgrade {
+    pub new_wasm_hash: soroban_sdk::BytesN<32>,
+    pub new_version: u32,
+    pub approvals: Vec<Address>,
 }
 
 #[contracttype]

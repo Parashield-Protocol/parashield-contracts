@@ -9,7 +9,7 @@
 #![cfg(test)]
 
 use super::*;
-use soroban_sdk::{symbol_short, testutils::Address as _, Env, Symbol};
+use soroban_sdk::{symbol_short, testutils::Address as _, Env, String as SorobanString, Symbol};
 
 fn setup() -> (Env, Address, PolicyEngineClient<'static>) {
     let env = Env::default();
@@ -51,7 +51,7 @@ fn expect_rejected<T>(
 
 fn params(name: Symbol, category: Symbol, oracle_key: Symbol) -> CreateProductParams {
     CreateProductParams {
-        name,
+        name: name.to_string(),
         category,
         oracle_key,
         trigger_type: TriggerType::Threshold,
@@ -87,6 +87,22 @@ fn duplicate_name_across_categories_is_rejected() {
     let (_, admin, client) = setup();
     client.create_product(&admin, &params(symbol_short!("rain"), symbol_short!("crop"), symbol_short!("key_a")));
     client.create_product(&admin, &params(symbol_short!("rain"), symbol_short!("flight"), symbol_short!("key_b")));
+}
+
+#[test]
+fn product_names_are_case_insensitive_and_nfkc_normalized() {
+    let (env, admin, client) = setup();
+    let mut original = params(symbol_short!("rain"), symbol_short!("crop"), symbol_short!("key_a"));
+    original.name = SorobanString::from_str(&env, "Crop");
+    client.create_product(&admin, &original);
+
+    let mut case_variant = params(symbol_short!("crop"), symbol_short!("crop"), symbol_short!("key_b"));
+    case_variant.name = SorobanString::from_str(&env, "crop");
+    expect_rejected(client.try_create_product(&admin, &case_variant));
+
+    let mut compatibility_variant = params(symbol_short!("full"), symbol_short!("crop"), symbol_short!("key_c"));
+    compatibility_variant.name = SorobanString::from_str(&env, "Ｃｒｏｐ");
+    expect_rejected(client.try_create_product(&admin, &compatibility_variant));
 }
 
 #[test]
@@ -217,5 +233,20 @@ fn pausing_a_product_keeps_its_name_reserved() {
     expect_rejected(client.try_create_product(
         &admin,
         &params(symbol_short!("rain"), symbol_short!("crop"), symbol_short!("key_b")),
+    ));
+}
+
+#[test]
+fn pausing_a_product_keeps_its_oracle_key_reserved() {
+    let (_, admin, client) = setup();
+    let original = client.create_product(
+        &admin,
+        &params(symbol_short!("rain"), symbol_short!("crop"), symbol_short!("key_a")),
+    );
+    client.pause_product(&admin, &original);
+
+    expect_rejected(client.try_create_product(
+        &admin,
+        &params(symbol_short!("rain2"), symbol_short!("crop"), symbol_short!("key_a")),
     ));
 }
