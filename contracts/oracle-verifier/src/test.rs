@@ -39,7 +39,9 @@ fn guardian_upgrade_requires_unique_approvals_and_can_be_cancelled() {
 
     client.approve_upgrade(&guardian_one, &wasm_hash);
     assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 1);
-    assert!(client.try_approve_upgrade(&guardian_one, &wasm_hash).is_err());
+    assert!(client
+        .try_approve_upgrade(&guardian_one, &wasm_hash)
+        .is_err());
 
     client.cancel_pending_upgrade(&admin);
     assert!(client.get_pending_upgrade().is_none());
@@ -189,7 +191,7 @@ fn test_add_oracle_with_zero_weight_rejected() {
     let (env, admin, contract_id) = setup();
     let client = OracleVerifierClient::new(&env, &contract_id);
     let oracle = Address::generate(&env);
-    
+
     // Attempt to add oracle with weight = 0 — must panic with InvalidWeight (#8)
     client.add_oracle(&admin, &oracle, &weather(), &0u32);
 }
@@ -356,17 +358,26 @@ fn test_remove_oracle_prevents_max_oracles_per_key_overcount() {
         client.add_oracle(&admin, &o, &weather(), &50u32);
         oracles.push_back(o);
     }
-    assert_eq!(client.get_oracles(&weather()).len(), MAX_ORACLES_PER_DATA_TYPE);
+    assert_eq!(
+        client.get_oracles(&weather()).len(),
+        MAX_ORACLES_PER_DATA_TYPE
+    );
 
     // Removing an oracle must prune OracleList so len() reflects active registrations
     let to_remove = oracles.get(0).unwrap();
     client.remove_oracle(&admin, &to_remove, &weather());
-    assert_eq!(client.get_oracles(&weather()).len(), MAX_ORACLES_PER_DATA_TYPE - 1);
+    assert_eq!(
+        client.get_oracles(&weather()).len(),
+        MAX_ORACLES_PER_DATA_TYPE - 1
+    );
 
     // A new oracle can now be added because len() is no longer at MAX_ORACLES_PER_DATA_TYPE
     let replacement = Address::generate(&env);
     client.add_oracle(&admin, &replacement, &weather(), &50u32);
-    assert_eq!(client.get_oracles(&weather()).len(), MAX_ORACLES_PER_DATA_TYPE);
+    assert_eq!(
+        client.get_oracles(&weather()).len(),
+        MAX_ORACLES_PER_DATA_TYPE
+    );
 }
 
 // ── Issue #136: active_oracle_count vs oracle_count (submissions) ─────────────
@@ -444,12 +455,19 @@ fn test_removed_oracle_cannot_submit() {
 fn test_deregistered_oracle_cannot_submit() {
     let (env, admin, contract_id) = setup();
     let client = OracleVerifierClient::new(&env, &contract_id);
-    
+
     let oracle = Address::generate(&env); // Never registered
-    
+
     // Attempt to submit from an oracle that was never registered
     // Must panic with OracleNotRegistered (#4)
-    client.submit_data(&oracle, &weather(), &kisumu_key(&env), &20_000_000i128, &90u32, &1748736000u64);
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &kisumu_key(&env),
+        &20_000_000i128,
+        &90u32,
+        &1748736000u64,
+    );
 }
 
 #[test]
@@ -1118,7 +1136,14 @@ fn test_stale_data_rejection() {
 
     let t0 = 1_000_000u64;
     env.ledger().with_mut(|l| l.timestamp = t0);
-    client.submit_data(&oracle, &weather(), &kisumu_key(&env), &30_000_000i128, &90u32, &t0);
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &kisumu_key(&env),
+        &30_000_000i128,
+        &90u32,
+        &t0,
+    );
 
     let condition = TriggerCondition {
         data_type: weather(),
@@ -1315,7 +1340,12 @@ fn test_encrypted_submission_allowed_when_encryption_required() {
         &95u32,
         &1748736000u64,
     );
-    assert_eq!(client.get_encrypted_data(&weather(), &kisumu_key(&env)).len(), 1);
+    assert_eq!(
+        client
+            .get_encrypted_data(&weather(), &kisumu_key(&env))
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -1336,9 +1366,11 @@ fn test_disabling_encryption_requirement_restores_plaintext_path() {
         &95u32,
         &1748736000u64,
     );
-    assert_eq!(client.get_data(&weather(), &kisumu_key(&env)).value, 32_000_000);
+    assert_eq!(
+        client.get_data(&weather(), &kisumu_key(&env)).value,
+        32_000_000
+    );
 }
-
 
 // ── Data invalidation (invalidate_data) ───────────────────────────────────────
 
@@ -1347,20 +1379,27 @@ fn test_disabling_encryption_requirement_restores_plaintext_path() {
 fn test_invalidate_data_removes_points() {
     let (env, admin, contract_id) = setup();
     let client = OracleVerifierClient::new(&env, &contract_id);
-    
+
     let oracle = Address::generate(&env);
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
-    
+
     // Submit data
-    client.submit_data(&oracle, &weather(), &kisumu_key(&env), &32_000_000i128, &95u32, &env.ledger().timestamp());
-    
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &kisumu_key(&env),
+        &32_000_000i128,
+        &95u32,
+        &env.ledger().timestamp(),
+    );
+
     // Verify data exists
     let data = client.get_data(&weather(), &kisumu_key(&env));
     assert_eq!(data.value, 32_000_000i128);
-    
+
     // Invalidate the data
     client.invalidate_data(&admin, &weather(), &kisumu_key(&env));
-    
+
     // Verify it was removed by checking aggregated data returns error
     // (get_aggregated will panic if min oracle count not met and no data available)
     // Since we only have one oracle and removed the data, the function should panic
@@ -1372,16 +1411,23 @@ fn test_invalidate_data_removes_points() {
 fn test_get_data_after_invalidate_panics() {
     let (env, admin, contract_id) = setup();
     let client = OracleVerifierClient::new(&env, &contract_id);
-    
+
     let oracle = Address::generate(&env);
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
-    
+
     // Submit data
-    client.submit_data(&oracle, &weather(), &kisumu_key(&env), &32_000_000i128, &95u32, &env.ledger().timestamp());
-    
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &kisumu_key(&env),
+        &32_000_000i128,
+        &95u32,
+        &env.ledger().timestamp(),
+    );
+
     // Invalidate the data
     client.invalidate_data(&admin, &weather(), &kisumu_key(&env));
-    
+
     // Try to get the invalidated data - should panic with NoDataAvailable
     client.get_data(&weather(), &kisumu_key(&env));
 }
@@ -1392,13 +1438,20 @@ fn test_get_data_after_invalidate_panics() {
 fn test_invalidate_data_requires_admin() {
     let (env, admin, contract_id) = setup();
     let client = OracleVerifierClient::new(&env, &contract_id);
-    
+
     let oracle = Address::generate(&env);
     let stranger = Address::generate(&env);
-    
+
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
-    client.submit_data(&oracle, &weather(), &kisumu_key(&env), &32_000_000i128, &95u32, &env.ledger().timestamp());
-    
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &kisumu_key(&env),
+        &32_000_000i128,
+        &95u32,
+        &env.ledger().timestamp(),
+    );
+
     // Non-admin tries to invalidate
     client.invalidate_data(&stranger, &weather(), &kisumu_key(&env));
 }
@@ -1408,7 +1461,7 @@ fn test_invalidate_data_requires_admin() {
 fn test_invalidate_nonexistent_data_succeeds() {
     let (env, admin, contract_id) = setup();
     let client = OracleVerifierClient::new(&env, &contract_id);
-    
+
     // Should not panic even though no data exists
     client.invalidate_data(&admin, &weather(), &kisumu_key(&env));
 }
@@ -1418,20 +1471,34 @@ fn test_invalidate_nonexistent_data_succeeds() {
 fn test_invalidate_data_scoped_to_key() {
     let (env, admin, contract_id) = setup();
     let client = OracleVerifierClient::new(&env, &contract_id);
-    
+
     let oracle = Address::generate(&env);
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
-    
+
     let key1 = String::from_str(&env, "kis2606");
     let key2 = String::from_str(&env, "mom2606");
-    
+
     // Submit data for two different keys
-    client.submit_data(&oracle, &weather(), &key1, &32_000_000i128, &95u32, &env.ledger().timestamp());
-    client.submit_data(&oracle, &weather(), &key2, &45_000_000i128, &90u32, &env.ledger().timestamp());
-    
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &key1,
+        &32_000_000i128,
+        &95u32,
+        &env.ledger().timestamp(),
+    );
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &key2,
+        &45_000_000i128,
+        &90u32,
+        &env.ledger().timestamp(),
+    );
+
     // Invalidate only key1
     client.invalidate_data(&admin, &weather(), &key1);
-    
+
     // key2 data should still exist
     let data = client.get_data(&weather(), &key2);
     assert_eq!(data.value, 45_000_000i128);
@@ -1447,10 +1514,16 @@ fn test_geo_weight_set_and_get() {
     let region = symbol_short!("AFR");
 
     client.add_oracle(&admin, &oracle, &weather(), &50u32);
-    assert_eq!(client.get_oracle_geo_weight(&oracle, &weather(), &region), 10_000);
+    assert_eq!(
+        client.get_oracle_geo_weight(&oracle, &weather(), &region),
+        10_000
+    );
 
     client.set_oracle_geo_weight(&admin, &oracle, &weather(), &region, &20_000u32);
-    assert_eq!(client.get_oracle_geo_weight(&oracle, &weather(), &region), 20_000);
+    assert_eq!(
+        client.get_oracle_geo_weight(&oracle, &weather(), &region),
+        20_000
+    );
 }
 
 #[test]
@@ -1465,8 +1538,22 @@ fn test_geo_weight_aggregation_prioritizes_local_oracle() {
     client.add_oracle(&admin, &oracle2, &weather(), &50u32);
 
     let ts = env.ledger().timestamp();
-    client.submit_data(&oracle1, &weather(), &kisumu_key(&env), &10_000_000i128, &90u32, &ts);
-    client.submit_data(&oracle2, &weather(), &kisumu_key(&env), &30_000_000i128, &90u32, &ts);
+    client.submit_data(
+        &oracle1,
+        &weather(),
+        &kisumu_key(&env),
+        &10_000_000i128,
+        &90u32,
+        &ts,
+    );
+    client.submit_data(
+        &oracle2,
+        &weather(),
+        &kisumu_key(&env),
+        &30_000_000i128,
+        &90u32,
+        &ts,
+    );
 
     // Give oracle2 a 3x geographic weighting in AFR region
     client.set_oracle_geo_weight(&admin, &oracle2, &weather(), &region, &30_000u32);
@@ -1486,7 +1573,6 @@ fn test_non_admin_cannot_set_geo_weight() {
 
     client.set_oracle_geo_weight(&impostor, &oracle, &weather(), &region, &20_000u32);
 }
-
 
 // ── Issue #565: data_key length validation ────────────────────────────────────
 
@@ -1677,13 +1763,18 @@ fn test_submit_data_rejects_symbol_encoded_key() {
 
     let symbol_key: Val = Symbol::new(&env, "kis2606").into_val(&env);
     assert!(submit(symbol_key).is_err(), "Symbol key must be rejected");
-    assert!(client.get_data_points(&weather(), &kisumu_key(&env)).is_empty());
+    assert!(client
+        .get_data_points(&weather(), &kisumu_key(&env))
+        .is_empty());
 
     // The same call with the same text as a String succeeds, so the failure
     // above is caused by the encoding alone.
     let string_key: Val = kisumu_key(&env).into_val(&env);
     assert!(submit(string_key).is_ok(), "String key must be accepted");
-    assert_eq!(client.get_data(&weather(), &kisumu_key(&env)).value, 32_000_000);
+    assert_eq!(
+        client.get_data(&weather(), &kisumu_key(&env)).value,
+        32_000_000
+    );
 }
 
 /// A single-character key is the lower boundary and must keep working.
@@ -1734,7 +1825,10 @@ fn check_staleness_fresh_data_returns_not_stale_and_emits_no_events() {
     assert!(!report.is_stale);
     assert_eq!(report.stale_count, 0);
     assert_eq!(report.total_count, 1);
-    assert_eq!(events_before, events_after, "check_staleness must not emit any events");
+    assert_eq!(
+        events_before, events_after,
+        "check_staleness must not emit any events"
+    );
 }
 
 #[test]
@@ -1767,7 +1861,10 @@ fn check_staleness_stale_data_returns_stale_and_emits_no_events() {
     assert!(report.is_stale);
     assert_eq!(report.stale_count, 1);
     assert_eq!(report.total_count, 1);
-    assert_eq!(events_before, events_after, "check_staleness must not emit stale_data_detected or any other event");
+    assert_eq!(
+        events_before, events_after,
+        "check_staleness must not emit stale_data_detected or any other event"
+    );
 }
 
 #[test]
@@ -1810,7 +1907,10 @@ fn check_staleness_boundary_at_exactly_max_age_threshold() {
 
     assert!(report_stale.is_stale);
     assert_eq!(report_stale.stale_count, 1);
-    assert_eq!(events_before_2, events_after_2, "stale boundary check must emit no events");
+    assert_eq!(
+        events_before_2, events_after_2,
+        "stale boundary check must emit no events"
+    );
 }
 
 // ── Issue #807: an oracle removed from a data type must be re-registrable ──
@@ -1875,7 +1975,11 @@ fn test_deactivate_inactive_oracles_deactivates_all_offline() {
     let deactivated = client.deactivate_inactive_oracles(&weather());
 
     // All three oracles must be deactivated (issue #810: none may be skipped).
-    assert_eq!(deactivated.len(), 3, "all offline oracles must be deactivated");
+    assert_eq!(
+        deactivated.len(),
+        3,
+        "all offline oracles must be deactivated"
+    );
     assert_eq!(client.get_oracles(&weather()).len(), 0);
 }
 
@@ -1956,14 +2060,70 @@ fn test_batch_submit_data_matches_submit_data_invalid_inputs() {
     let now = env.ledger().timestamp();
 
     let cases: [(&Address, String, i128, u32, u64, Error); 8] = [
-        (&oracle, kisumu_key(&env), 10_000_000, 95, 0, Error::InvalidTimestamp),
-        (&oracle, kisumu_key(&env), 10_000_000, 95, now + 61, Error::InvalidTimestamp),
-        (&oracle, kisumu_key(&env), 10_000_000, 0, now, Error::InvalidConfidence),
-        (&oracle, kisumu_key(&env), 10_000_000, 101, now, Error::InvalidConfidence),
-        (&oracle, kisumu_key(&env), i128::MIN, 95, now, Error::InvalidInput),
-        (&oracle, kisumu_key(&env), 100_000_000_000, 95, now, Error::InvalidInput),
-        (&oracle, String::from_str(&env, ""), 10_000_000, 95, now, Error::InvalidSymbolLength),
-        (&unregistered, kisumu_key(&env), 10_000_000, 95, now, Error::OracleNotRegistered),
+        (
+            &oracle,
+            kisumu_key(&env),
+            10_000_000,
+            95,
+            0,
+            Error::InvalidTimestamp,
+        ),
+        (
+            &oracle,
+            kisumu_key(&env),
+            10_000_000,
+            95,
+            now + 61,
+            Error::InvalidTimestamp,
+        ),
+        (
+            &oracle,
+            kisumu_key(&env),
+            10_000_000,
+            0,
+            now,
+            Error::InvalidConfidence,
+        ),
+        (
+            &oracle,
+            kisumu_key(&env),
+            10_000_000,
+            101,
+            now,
+            Error::InvalidConfidence,
+        ),
+        (
+            &oracle,
+            kisumu_key(&env),
+            i128::MIN,
+            95,
+            now,
+            Error::InvalidInput,
+        ),
+        (
+            &oracle,
+            kisumu_key(&env),
+            100_000_000_000,
+            95,
+            now,
+            Error::InvalidInput,
+        ),
+        (
+            &oracle,
+            String::from_str(&env, ""),
+            10_000_000,
+            95,
+            now,
+            Error::InvalidSymbolLength,
+        ),
+        (
+            &unregistered,
+            kisumu_key(&env),
+            10_000_000,
+            95,
+            now,
+            Error::OracleNotRegistered,
+        ),
     ];
 
     for (submitter, key, val, conf, ts, expected_err) in cases {

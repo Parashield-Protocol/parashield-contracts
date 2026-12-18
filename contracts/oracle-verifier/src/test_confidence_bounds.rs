@@ -211,7 +211,10 @@ fn batch_submit_data_accepts_both_ends_of_the_range() {
         let mut subs: Vec<(String, i128, u32, u64)> = Vec::new(&env);
         subs.push_back((key(&env), 30_000_000i128, confidence, OBSERVED_AT));
         client.batch_submit_data(&oracle, &data_type(), &subs);
-        assert_eq!(client.get_data(&data_type(), &key(&env)).confidence, confidence);
+        assert_eq!(
+            client.get_data(&data_type(), &key(&env)).confidence,
+            confidence
+        );
     }
 }
 

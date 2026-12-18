@@ -237,7 +237,10 @@ fn matching_claim_settles_through_process_claim() {
     submit_rainfall(&w, DROUGHT_MM);
 
     let before = balance(&w, &buyer);
-    assert_eq!(cp.process_claim(&w.keeper, &claim_id, &None), ClaimResult::Paid);
+    assert_eq!(
+        cp.process_claim(&w.keeper, &claim_id, &None),
+        ClaimResult::Paid
+    );
 
     assert_eq!(balance(&w, &buyer), before + COVERAGE);
     let claim = cp.get_claim(&claim_id);
@@ -254,7 +257,10 @@ fn matching_claim_settles_through_auto_process() {
     submit_rainfall(&w, DROUGHT_MM);
 
     let before = balance(&w, &buyer);
-    assert_eq!(cp.auto_process(&w.keeper, &policy_id, &None), ClaimResult::Paid);
+    assert_eq!(
+        cp.auto_process(&w.keeper, &policy_id, &None),
+        ClaimResult::Paid
+    );
 
     assert_eq!(balance(&w, &buyer), before + COVERAGE);
     assert_eq!(cp.get_claim(&claim_id).status, ClaimStatus::Paid);
@@ -446,8 +452,14 @@ fn batch_process_claims_overrides_isolates_coverage_mismatch() {
     );
 
     assert_eq!(results.len(), 2);
-    assert_eq!(results.get_unchecked(0), (claim_a, ClaimResult::PartiallyPaid));
-    assert_eq!(results.get_unchecked(1), (claim_bad, ClaimResult::CoverageMismatch));
+    assert_eq!(
+        results.get_unchecked(0),
+        (claim_a, ClaimResult::PartiallyPaid)
+    );
+    assert_eq!(
+        results.get_unchecked(1),
+        (claim_bad, ClaimResult::CoverageMismatch)
+    );
     assert_eq!(balance(&w, &buyer_a), before_a + COVERAGE / 2);
     assert_eq!(cp.get_claim(&claim_bad), bad_before.claim);
 }
@@ -473,7 +485,10 @@ fn identity_requirement_gates_settlement_and_delayed_payout() {
     // consistent at claim_payout time.
     cp.set_payout_delay(&w.admin, &3600u64);
     cp.verify_claimant_identity(&w.admin, &claim_id, &symbol_short!("kyc"));
-    assert_eq!(cp.process_claim(&w.keeper, &claim_id, &None), ClaimResult::Paid);
+    assert_eq!(
+        cp.process_claim(&w.keeper, &claim_id, &None),
+        ClaimResult::Paid
+    );
 
     w.env.ledger().with_mut(|l| l.timestamp += 3601);
     let before = balance(&w, &buyer);

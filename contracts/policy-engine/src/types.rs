@@ -36,7 +36,6 @@ pub enum PolicyStatus {
     Cancelled,
 }
 
-
 /// An insurance product template.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,8 +85,8 @@ pub struct BatchBuyItem {
 pub struct CreateProductParams {
     /// Product name — stored as `String` to support names longer than Symbol's
     /// ~32-character limit, e.g. "Crop Insurance – Kisumu Rainfall" (#804).
-        /// Uniqueness uses lowercase NFKC normalization; the original spelling is
-        /// retained for display.
+    /// Uniqueness uses lowercase NFKC normalization; the original spelling is
+    /// retained for display.
     pub name: String,
     pub category: Symbol,
     pub oracle_key: Symbol,

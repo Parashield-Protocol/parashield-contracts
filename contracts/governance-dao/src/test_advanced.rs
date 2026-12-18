@@ -957,7 +957,10 @@ fn veto_proposal_blocks_execution_and_rejects_duplicate_or_post_exec() {
     );
 
     // Execution of the passed, timelock-ready, vetoed proposal is blocked (#43).
-    assert_eq!(dao.try_execute(&pid1), Err(Ok(Error::ProposalVetoed.into())));
+    assert_eq!(
+        dao.try_execute(&pid1),
+        Err(Ok(Error::ProposalVetoed.into()))
+    );
 
     // Withdraw voter's locked tokens so they can vote on Proposal 2.
     dao.withdraw_tokens(&voter, &pid1);
@@ -1179,11 +1182,20 @@ fn execute_sets_executed_before_external_call_and_blocks_reentrancy() {
 
     dao.execute(&pid);
     assert_eq!(dao.get_proposal(&pid).status, ProposalStatus::Executed);
-    assert_eq!(ReentrantTargetClient::new(&env, &reentrant_id).call_count(), 1);
+    assert_eq!(
+        ReentrantTargetClient::new(&env, &reentrant_id).call_count(),
+        1
+    );
 
     // Subsequent execute / execute_proposal calls must fail with AlreadyExecuted.
-    assert_eq!(dao.try_execute(&pid), Err(Ok(Error::AlreadyExecuted.into())));
-    assert_eq!(dao.try_execute_proposal(&pid), Err(Ok(Error::AlreadyExecuted.into())));
+    assert_eq!(
+        dao.try_execute(&pid),
+        Err(Ok(Error::AlreadyExecuted.into()))
+    );
+    assert_eq!(
+        dao.try_execute_proposal(&pid),
+        Err(Ok(Error::AlreadyExecuted.into()))
+    );
 }
 
 #[test]
@@ -1223,11 +1235,17 @@ fn vote_uses_snapshot_balance_at_proposal_start_not_flash_balance() {
 
     // voter's weight stays pinned to pre-proposal 200_000 SHIELD.
     dao.vote(&voter, &pid, &VoteChoice::For);
-    assert_eq!(dao.get_vote(&pid, &voter).unwrap().weight, 200_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&pid, &voter).unwrap().weight,
+        200_000_0000000i128
+    );
 
     // proposer's weight stays pinned to creation-time post-deposit snapshot (990_000).
     dao.vote(&proposer, &pid, &VoteChoice::For);
-    assert_eq!(dao.get_vote(&pid, &proposer).unwrap().weight, 990_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&pid, &proposer).unwrap().weight,
+        990_000_0000000i128
+    );
 
     // late_voter only checkpointed after proposal start -> ZeroVoteWeight.
     assert_eq!(

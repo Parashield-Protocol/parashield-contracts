@@ -78,7 +78,10 @@ fn set_zero_zero_stores_a_real_range() {
 
     client.set_data_type_range(&admin, &disaster(), &0i128, &0i128);
 
-    assert_eq!(client.get_data_type_range(&disaster()), Some((0i128, 0i128)));
+    assert_eq!(
+        client.get_data_type_range(&disaster()),
+        Some((0i128, 0i128))
+    );
 }
 
 #[test]
@@ -89,7 +92,10 @@ fn set_zero_zero_overwrites_an_existing_range_instead_of_clearing_it() {
     client.set_data_type_range(&admin, &disaster(), &0i128, &50i128);
     client.set_data_type_range(&admin, &disaster(), &0i128, &0i128);
 
-    assert_eq!(client.get_data_type_range(&disaster()), Some((0i128, 0i128)));
+    assert_eq!(
+        client.get_data_type_range(&disaster()),
+        Some((0i128, 0i128))
+    );
 }
 
 #[test]
@@ -116,7 +122,14 @@ fn zero_zero_range_accepts_zero_and_rejects_every_other_reading() {
     }
     assert!(client.get_data_points(&disaster(), &key(&env)).is_empty());
 
-    client.submit_data(&oracle, &disaster(), &key(&env), &0i128, &100u32, &OBSERVED_AT);
+    client.submit_data(
+        &oracle,
+        &disaster(),
+        &key(&env),
+        &0i128,
+        &100u32,
+        &OBSERVED_AT,
+    );
     assert_eq!(client.get_data(&disaster(), &key(&env)).value, 0i128);
 }
 
@@ -127,8 +140,14 @@ fn set_data_type_range_emits_updated_event_for_zero_zero() {
 
     client.set_data_type_range(&admin, &disaster(), &0i128, &0i128);
 
-    assert_eq!(count_events(&env, &contract_id, "data_type_range_updated"), 1);
-    assert_eq!(count_events(&env, &contract_id, "data_type_range_cleared"), 0);
+    assert_eq!(
+        count_events(&env, &contract_id, "data_type_range_updated"),
+        1
+    );
+    assert_eq!(
+        count_events(&env, &contract_id, "data_type_range_cleared"),
+        0
+    );
 }
 
 #[test]
@@ -163,7 +182,10 @@ fn clear_removes_the_override_and_restores_the_default_bound() {
 
     client.clear_data_type_range(&admin, &disaster());
     assert_eq!(client.get_data_type_range(&disaster()), None);
-    assert_eq!(count_events(&env, &contract_id, "data_type_range_cleared"), 1);
+    assert_eq!(
+        count_events(&env, &contract_id, "data_type_range_cleared"),
+        1
+    );
 
     // The compiled-in disaster default (DEFAULT_DISASTER_MAX) applies again:
     // just above it is rejected, a non-zero value below it is accepted.
@@ -178,8 +200,18 @@ fn clear_removes_the_override_and_restores_the_default_bound() {
         )),
         Some(invalid_input()),
     );
-    client.submit_data(&oracle, &disaster(), &key(&env), &50_000_000i128, &100u32, &OBSERVED_AT);
-    assert_eq!(client.get_data(&disaster(), &key(&env)).value, 50_000_000i128);
+    client.submit_data(
+        &oracle,
+        &disaster(),
+        &key(&env),
+        &50_000_000i128,
+        &100u32,
+        &OBSERVED_AT,
+    );
+    assert_eq!(
+        client.get_data(&disaster(), &key(&env)).value,
+        50_000_000i128
+    );
 }
 
 #[test]
@@ -191,7 +223,10 @@ fn clearing_a_missing_override_is_a_silent_no_op() {
     client.clear_data_type_range(&admin, &disaster());
 
     assert_eq!(client.get_data_type_range(&disaster()), None);
-    assert_eq!(count_events(&env, &contract_id, "data_type_range_cleared"), 0);
+    assert_eq!(
+        count_events(&env, &contract_id, "data_type_range_cleared"),
+        0
+    );
 }
 
 #[test]
@@ -201,7 +236,10 @@ fn clearing_twice_is_idempotent() {
     client.set_data_type_range(&admin, &disaster(), &0i128, &10i128);
 
     client.clear_data_type_range(&admin, &disaster());
-    assert_eq!(count_events(&env, &contract_id, "data_type_range_cleared"), 1);
+    assert_eq!(
+        count_events(&env, &contract_id, "data_type_range_cleared"),
+        1
+    );
 
     // The second clear finds nothing to remove and must not fail.
     client.clear_data_type_range(&admin, &disaster());
@@ -220,7 +258,10 @@ fn clear_then_set_zero_zero_stores_the_range_again() {
     client.clear_data_type_range(&admin, &disaster());
     client.set_data_type_range(&admin, &disaster(), &0i128, &0i128);
 
-    assert_eq!(client.get_data_type_range(&disaster()), Some((0i128, 0i128)));
+    assert_eq!(
+        client.get_data_type_range(&disaster()),
+        Some((0i128, 0i128))
+    );
 }
 
 #[test]
@@ -246,18 +287,39 @@ fn test_global_max_data_value_ceiling_boundaries() {
     client.add_oracle(&admin, &oracle, &custom, &100u32);
 
     // Value exactly at MAX_DATA_VALUE is accepted
-    client.submit_data(&oracle, &custom, &key(&env), &MAX_DATA_VALUE, &100u32, &OBSERVED_AT);
+    client.submit_data(
+        &oracle,
+        &custom,
+        &key(&env),
+        &MAX_DATA_VALUE,
+        &100u32,
+        &OBSERVED_AT,
+    );
     assert_eq!(client.get_data(&custom, &key(&env)).value, MAX_DATA_VALUE);
 
     // Negative value exactly at -MAX_DATA_VALUE is accepted
     let k_neg = String::from_str(&env, "custom_n");
-    client.submit_data(&oracle, &custom, &k_neg, &-MAX_DATA_VALUE, &100u32, &OBSERVED_AT);
+    client.submit_data(
+        &oracle,
+        &custom,
+        &k_neg,
+        &-MAX_DATA_VALUE,
+        &100u32,
+        &OBSERVED_AT,
+    );
     assert_eq!(client.get_data(&custom, &k_neg).value, -MAX_DATA_VALUE);
 
     // Value above MAX_DATA_VALUE is rejected
     let k_over = String::from_str(&env, "cust_ov");
     assert_eq!(
-        contract_error(client.try_submit_data(&oracle, &custom, &k_over, &(MAX_DATA_VALUE + 1), &100u32, &OBSERVED_AT)),
+        contract_error(client.try_submit_data(
+            &oracle,
+            &custom,
+            &k_over,
+            &(MAX_DATA_VALUE + 1),
+            &100u32,
+            &OBSERVED_AT
+        )),
         Some(invalid_input()),
         "value > MAX_DATA_VALUE must be rejected"
     );
@@ -265,7 +327,14 @@ fn test_global_max_data_value_ceiling_boundaries() {
     // Negative value below -MAX_DATA_VALUE is rejected
     let k_under = String::from_str(&env, "cust_un");
     assert_eq!(
-        contract_error(client.try_submit_data(&oracle, &custom, &k_under, &(-MAX_DATA_VALUE - 1), &100u32, &OBSERVED_AT)),
+        contract_error(client.try_submit_data(
+            &oracle,
+            &custom,
+            &k_under,
+            &(-MAX_DATA_VALUE - 1),
+            &100u32,
+            &OBSERVED_AT
+        )),
         Some(invalid_input()),
         "value < -MAX_DATA_VALUE must be rejected"
     );
@@ -280,7 +349,14 @@ fn test_realistic_data_type_value_accepted() {
     client.add_oracle(&admin, &oracle, &weather, &100u32);
 
     let rainfall_50mm = 500_000_000i128; // 50 mm in 7-decimal fixed point
-    client.submit_data(&oracle, &weather, &key(&env), &rainfall_50mm, &100u32, &OBSERVED_AT);
+    client.submit_data(
+        &oracle,
+        &weather,
+        &key(&env),
+        &rainfall_50mm,
+        &100u32,
+        &OBSERVED_AT,
+    );
     assert_eq!(client.get_data(&weather, &key(&env)).value, rainfall_50mm);
 }
 
@@ -297,7 +373,14 @@ fn test_value_above_type_range_below_global_ceiling_rejected() {
     // A value of 10^15 is well below MAX_DATA_VALUE (10^21), but exceeds weather's range limit.
     let excessive_rainfall = 1_000_000_000_000_000i128;
     assert_eq!(
-        contract_error(client.try_submit_data(&oracle, &weather, &key(&env), &excessive_rainfall, &100u32, &OBSERVED_AT)),
+        contract_error(client.try_submit_data(
+            &oracle,
+            &weather,
+            &key(&env),
+            &excessive_rainfall,
+            &100u32,
+            &OBSERVED_AT
+        )),
         Some(invalid_input()),
         "rainfall above weather max must be rejected even when below MAX_DATA_VALUE"
     );
@@ -333,14 +416,28 @@ fn test_exact_boundaries_of_configured_range() {
     // 1 above max boundary is rejected
     let k_over = String::from_str(&env, "k_over");
     assert_eq!(
-        contract_error(client.try_submit_data(&oracle, &custom, &k_over, &(max_bound + 1), &100u32, &OBSERVED_AT)),
+        contract_error(client.try_submit_data(
+            &oracle,
+            &custom,
+            &k_over,
+            &(max_bound + 1),
+            &100u32,
+            &OBSERVED_AT
+        )),
         Some(invalid_input())
     );
 
     // Negative exceeding abs(max) is rejected
     let k_neg_over = String::from_str(&env, "k_neg_ov");
     assert_eq!(
-        contract_error(client.try_submit_data(&oracle, &custom, &k_neg_over, &(-max_bound - 1), &100u32, &OBSERVED_AT)),
+        contract_error(client.try_submit_data(
+            &oracle,
+            &custom,
+            &k_neg_over,
+            &(-max_bound - 1),
+            &100u32,
+            &OBSERVED_AT
+        )),
         Some(invalid_input())
     );
 }
@@ -354,13 +451,30 @@ fn test_unconfigured_data_type_falls_back_to_global_ceiling() {
     client.add_oracle(&admin, &oracle, &unknown_type, &100u32);
 
     // No range is configured for 'unknown', so it accepts up to MAX_DATA_VALUE
-    client.submit_data(&oracle, &unknown_type, &key(&env), &MAX_DATA_VALUE, &100u32, &OBSERVED_AT);
-    assert_eq!(client.get_data(&unknown_type, &key(&env)).value, MAX_DATA_VALUE);
+    client.submit_data(
+        &oracle,
+        &unknown_type,
+        &key(&env),
+        &MAX_DATA_VALUE,
+        &100u32,
+        &OBSERVED_AT,
+    );
+    assert_eq!(
+        client.get_data(&unknown_type, &key(&env)).value,
+        MAX_DATA_VALUE
+    );
 
     // But rejects MAX_DATA_VALUE + 1
     let k2 = String::from_str(&env, "k2");
     assert_eq!(
-        contract_error(client.try_submit_data(&oracle, &unknown_type, &k2, &(MAX_DATA_VALUE + 1), &100u32, &OBSERVED_AT)),
+        contract_error(client.try_submit_data(
+            &oracle,
+            &unknown_type,
+            &k2,
+            &(MAX_DATA_VALUE + 1),
+            &100u32,
+            &OBSERVED_AT
+        )),
         Some(invalid_input())
     );
 }
@@ -379,7 +493,14 @@ fn test_changing_range_updates_validation() {
     let k1 = String::from_str(&env, "k1");
     // 150 is rejected under [0, 100]
     assert_eq!(
-        contract_error(client.try_submit_data(&oracle, &custom, &k1, &150i128, &100u32, &OBSERVED_AT)),
+        contract_error(client.try_submit_data(
+            &oracle,
+            &custom,
+            &k1,
+            &150i128,
+            &100u32,
+            &OBSERVED_AT
+        )),
         Some(invalid_input())
     );
 
@@ -401,7 +522,10 @@ fn test_overflow_headroom_invariant() {
         .checked_mul(max_weight)
         .and_then(|v| v.checked_mul(max_submissions));
 
-    assert!(worst_case_sum.is_some(), "Worst-case aggregation must not overflow i128");
+    assert!(
+        worst_case_sum.is_some(),
+        "Worst-case aggregation must not overflow i128"
+    );
     let sum = worst_case_sum.unwrap();
     assert!(sum < i128::MAX);
     // 10^21 * 10^5 * 10^2 = 10^28

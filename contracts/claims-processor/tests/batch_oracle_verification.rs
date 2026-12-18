@@ -153,10 +153,10 @@ fn test_batch_verify_oracle_readings_returns_correct_evaluations() {
 
     let results = w.claims_client.batch_verify_oracle_readings(&queries);
     assert_eq!(results.len(), 4);
-    assert!(results.get(0).unwrap());   // rain > 100
-    assert!(!results.get(1).unwrap());  // wind > 50
-    assert!(results.get(2).unwrap());   // temp < 40
-    assert!(results.get(3).unwrap());   // hum > 80
+    assert!(results.get(0).unwrap()); // rain > 100
+    assert!(!results.get(1).unwrap()); // wind > 50
+    assert!(results.get(2).unwrap()); // temp < 40
+    assert!(results.get(3).unwrap()); // hum > 80
 }
 
 #[test]

@@ -21,8 +21,8 @@ extern crate alloc;
 
 #[cfg_attr(feature = "library", allow(unused_imports))]
 use soroban_sdk::{
-    xdr::ToXdr, contract, contracterror, contractimpl, contracttype, panic_with_error, token, Address, Bytes,
-    BytesN, Env, String, Symbol, SymbolStr, TryFromVal, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, token, xdr::ToXdr,
+    Address, Bytes, BytesN, Env, String, Symbol, SymbolStr, TryFromVal, Vec,
 };
 
 pub mod types;
@@ -30,7 +30,9 @@ pub use types::*;
 
 // ─── Storage TTL ──────────────────────────────────────────────────────────────
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
-use parashield_common::{ADMIN_TRANSFER_TIMELOCK, MAX_ORACLE_VERIFY_BATCH, TTL_EXTEND_TO, TTL_THRESHOLD};
+use parashield_common::{
+    ADMIN_TRANSFER_TIMELOCK, MAX_ORACLE_VERIFY_BATCH, TTL_EXTEND_TO, TTL_THRESHOLD,
+};
 
 /// Maximum number of registered oracles. Bounds the median aggregation loop and
 /// the worst-case weighted sum (MAX_ORACLES * max_weight * max_value) so it
@@ -348,7 +350,6 @@ impl OracleVerifier {
             .set(&StorageKey::Initialized, &true);
         env.storage().instance().set(&StorageKey::Admin, &admin);
 
-
         env.events().publish(
             (Symbol::new(&env, "initialized"),),
             Initialized {
@@ -373,7 +374,7 @@ impl OracleVerifier {
         }
         // Validate data_type Symbol length (#502)
         Self::validate_symbol_len(&env, &data_type);
-        
+
         // SECURITY FIX: Check if oracle is already registered for this data type.
         // This prevents duplicate registrations which could cause issues with
         // oracle list management and aggregation calculations.
@@ -417,7 +418,10 @@ impl OracleVerifier {
             let staked: i128 = env
                 .storage()
                 .persistent()
-                .get(&StorageKey::OracleStakeAmt(data_type.clone(), oracle.clone()))
+                .get(&StorageKey::OracleStakeAmt(
+                    data_type.clone(),
+                    oracle.clone(),
+                ))
                 .unwrap_or(0);
             if staked <= 0 || staked < min_stake {
                 panic_with_error!(&env, Error::InsufficientStake);
@@ -430,7 +434,9 @@ impl OracleVerifier {
             active: true,
         };
         env.storage().persistent().set(&key, &entry);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         // Reuse the list already read above — no second storage read (issue #811).
         let mut already_present = false;
@@ -445,13 +451,17 @@ impl OracleVerifier {
                 panic_with_error!(&env, Error::TooManyOracles);
             }
             list.push_back(oracle.clone());
-            env.storage().instance().set(&StorageKey::OracleList(data_type.clone()), &list);
+            env.storage()
+                .instance()
+                .set(&StorageKey::OracleList(data_type.clone()), &list);
         }
 
         let reg_key = StorageKey::OracleRegisteredAt(data_type.clone(), oracle.clone());
         let reg_ts = env.ledger().timestamp();
         env.storage().persistent().set(&reg_key, &reg_ts);
-        env.storage().persistent().extend_ttl(&reg_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&reg_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         env.events().publish(
             (Symbol::new(&env, "oracle_added"),),
@@ -492,7 +502,9 @@ impl OracleVerifier {
             .unwrap_or_else(|| panic_with_error!(&env, Error::OracleNotRegistered));
         entry.weight = weight;
         env.storage().persistent().set(&key, &entry);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
     /// Remove an oracle registration for `data_type` (hard delete).
@@ -689,14 +701,18 @@ impl OracleVerifier {
                 .instance()
                 .remove(&StorageKey::DataTypeMaxTimestampAge(data_type.clone()));
         } else {
-            env.storage()
-                .instance()
-                .set(&StorageKey::DataTypeMaxTimestampAge(data_type.clone()), &max_timestamp_age);
+            env.storage().instance().set(
+                &StorageKey::DataTypeMaxTimestampAge(data_type.clone()),
+                &max_timestamp_age,
+            );
         }
 
         env.events().publish(
             (Symbol::new(&env, "dt_max_timestamp_age_updated"),),
-            DataTypeMaxTimestampAgeUpdated { data_type, max_timestamp_age },
+            DataTypeMaxTimestampAgeUpdated {
+                data_type,
+                max_timestamp_age,
+            },
         );
     }
 
@@ -748,13 +764,19 @@ impl OracleVerifier {
         // be made, so the timelock clock can never be reset by re-proposing.
         // Read as `Option<Address>` because `accept_admin` below clears the
         // slot by writing `None` rather than removing the key.
-        let pending: Option<Address> = env.storage().instance()
+        let pending: Option<Address> = env
+            .storage()
+            .instance()
             .get(&StorageKey::PendingAdmin)
             .unwrap_or(None);
         if pending.is_some() {
             panic_with_error!(&env, Error::AdminTransferPending);
         }
-        if env.storage().instance().has(&StorageKey::PendingAdminChange) {
+        if env
+            .storage()
+            .instance()
+            .has(&StorageKey::PendingAdminChange)
+        {
             panic_with_error!(&env, Error::AdminTransferPending);
         }
         let threshold: u32 = env
@@ -825,7 +847,9 @@ impl OracleVerifier {
             .unwrap_or(0);
 
         if pending.approvals.len() >= threshold {
-            env.storage().instance().remove(&StorageKey::PendingAdminChange);
+            env.storage()
+                .instance()
+                .remove(&StorageKey::PendingAdminChange);
             env.storage()
                 .instance()
                 .set(&StorageKey::PendingAdmin, &new_admin);
@@ -869,8 +893,11 @@ impl OracleVerifier {
         }
 
         // Enforce the admin-rotation timelock (issue #356).
-        let since: u64 = env.storage().instance()
-            .get(&StorageKey::PendingAdminSince).unwrap_or(0);
+        let since: u64 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingAdminSince)
+            .unwrap_or(0);
         if env.ledger().timestamp() < since.saturating_add(ADMIN_TRANSFER_TIMELOCK) {
             panic_with_error!(&env, Error::AdminTimelockNotExpired);
         }
@@ -882,7 +909,9 @@ impl OracleVerifier {
         env.storage()
             .instance()
             .set(&StorageKey::PendingAdmin, &no_pending);
-        env.storage().instance().remove(&StorageKey::PendingAdminSince);
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingAdminSince);
 
         env.events().publish(
             (Symbol::new(&env, "admin_updated"),),
@@ -991,12 +1020,21 @@ impl OracleVerifier {
 
         env.storage().instance().set(
             &StorageKey::OutlierConfig(data_type.clone()),
-            &OutlierConfig { enabled, threshold_bps, min_sample_size },
+            &OutlierConfig {
+                enabled,
+                threshold_bps,
+                min_sample_size,
+            },
         );
 
         env.events().publish(
             (Symbol::new(&env, "outlier_config_updated"),),
-            OutlierConfigUpdated { data_type, enabled, threshold_bps, min_sample_size },
+            OutlierConfigUpdated {
+                data_type,
+                enabled,
+                threshold_bps,
+                min_sample_size,
+            },
         );
     }
 
@@ -1018,15 +1056,9 @@ impl OracleVerifier {
     /// range for binary and disaster data types where only a reading of 0 is
     /// acceptable (issue #831). Earlier versions treated `[0, 0]` as a
     /// "clear the override" sentinel; use `clear_data_type_range` for that.
-    pub fn set_data_type_range(
-        env: Env,
-        admin: Address,
-        data_type: Symbol,
-        min: i128,
-        max: i128,
-    ) {
+    pub fn set_data_type_range(env: Env, admin: Address, data_type: Symbol, min: i128, max: i128) {
         Self::require_admin(&env, &admin);
-        
+
         // Validate the range makes sense
         if min < 0 || max < 0 {
             panic_with_error!(&env, Error::InvalidInput);
@@ -1037,13 +1069,15 @@ impl OracleVerifier {
         if max > MAX_DATA_VALUE {
             panic_with_error!(&env, Error::InvalidInput);
         }
-        
+
         let range_key = StorageKey::DataTypeRange(data_type.clone());
 
         // No sentinel values: `[0, 0]` is stored as a real range (issue #831).
         // Clearing is done explicitly via `clear_data_type_range`.
         env.storage().persistent().set(&range_key, &(min, max));
-        env.storage().persistent().extend_ttl(&range_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&range_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         env.events().publish(
             (Symbol::new(&env, "data_type_range_updated"),),
@@ -1071,10 +1105,8 @@ impl OracleVerifier {
         }
         env.storage().persistent().remove(&range_key);
 
-        env.events().publish(
-            (Symbol::new(&env, "data_type_range_cleared"),),
-            data_type,
-        );
+        env.events()
+            .publish((Symbol::new(&env, "data_type_range_cleared"),), data_type);
     }
 
     /// Get the configured value range for a data type.
@@ -1225,18 +1257,18 @@ impl OracleVerifier {
 
     /// Set the minimum number of oracle submissions required to form a consensus value.
     /// `min_count` must be at least 1; the default is 1.
-    /// 
+    ///
     /// SECURITY FIX: Enforces min_count >= 1 to prevent claims from being processed
     /// without any oracle verification. A value of 0 would allow unverified claims.
     pub fn set_min_oracle_count(env: Env, admin: Address, min_count: u32) {
         Self::require_admin(&env, &admin);
-        
+
         // SECURITY FIX: Validate min_count is at least 1 to ensure oracle verification
         // is always required. Without this check, setting 0 would bypass oracle checks.
         if min_count == 0 {
             panic_with_error!(&env, Error::InvalidThreshold);
         }
-        
+
         env.storage()
             .instance()
             .set(&StorageKey::MinOracleCount, &min_count);
@@ -1275,13 +1307,17 @@ impl OracleVerifier {
                 .instance()
                 .remove(&StorageKey::DataTypeMinOracleCount(data_type.clone()));
         } else {
-            env.storage()
-                .instance()
-                .set(&StorageKey::DataTypeMinOracleCount(data_type.clone()), &min_count);
+            env.storage().instance().set(
+                &StorageKey::DataTypeMinOracleCount(data_type.clone()),
+                &min_count,
+            );
         }
         env.events().publish(
             (Symbol::new(&env, "dt_min_oracle_count_updated"),),
-            DataTypeMinOracleCountUpdated { data_type, min_count },
+            DataTypeMinOracleCountUpdated {
+                data_type,
+                min_count,
+            },
         );
     }
 
@@ -1303,26 +1339,27 @@ impl OracleVerifier {
         agreement_threshold_bps: u32,
     ) {
         Self::require_admin(&env, &admin);
-        
+
         // Validate threshold is between 0 and 10000 basis points
         if agreement_threshold_bps > 10000 {
             panic_with_error!(&env, Error::InvalidInput);
         }
-        
+
         let threshold = ConsensusThreshold {
             data_type: data_type.clone(),
             agreement_threshold_bps,
         };
-        
-        env.storage()
-            .instance()
-            .set(&StorageKey::ConsensusThreshold(data_type.clone()), &threshold);
-        
+
+        env.storage().instance().set(
+            &StorageKey::ConsensusThreshold(data_type.clone()),
+            &threshold,
+        );
+
         env.events().publish(
             (Symbol::new(&env, "consensus_threshold_updated"),),
-            ConsensusThresholdUpdated { 
-                data_type, 
-                agreement_threshold_bps 
+            ConsensusThresholdUpdated {
+                data_type,
+                agreement_threshold_bps,
             },
         );
     }
@@ -1455,16 +1492,17 @@ impl OracleVerifier {
         source_type: Symbol,
         target_type: Symbol,
     ) -> Option<CrossValidationRule> {
-        env.storage().instance().get(
-            &StorageKey::CrossValidationRule(source_type, target_type),
-        )
+        env.storage()
+            .instance()
+            .get(&StorageKey::CrossValidationRule(source_type, target_type))
     }
 
     /// Get all cross-validation targets for a given source data type.
     pub fn get_cross_validation_targets(env: Env, source_type: Symbol) -> Vec<Symbol> {
-        env.storage().instance().get(
-            &StorageKey::CrossValidationTargets(source_type),
-        ).unwrap_or_else(|| Vec::new(&env))
+        env.storage()
+            .instance()
+            .get(&StorageKey::CrossValidationTargets(source_type))
+            .unwrap_or_else(|| Vec::new(&env))
     }
 
     /// Check cross-validation rules between a source data type and all its
@@ -1501,12 +1539,17 @@ impl OracleVerifier {
 
         for i in 0..targets.len() {
             let target_type = targets.get_unchecked(i);
-            let rule: CrossValidationRule = match env.storage().instance().get(
-                &StorageKey::CrossValidationRule(source_type.clone(), target_type.clone()),
-            ) {
-                Some(r) => r,
-                None => continue,
-            };
+            let rule: CrossValidationRule =
+                match env
+                    .storage()
+                    .instance()
+                    .get(&StorageKey::CrossValidationRule(
+                        source_type.clone(),
+                        target_type.clone(),
+                    )) {
+                    Some(r) => r,
+                    None => continue,
+                };
 
             // SECURITY FIX (#853): same eligible-data guard as the source
             // check above — the target may have a non-empty DataPoints list
@@ -1562,7 +1605,9 @@ impl OracleVerifier {
     /// Set the token used for oracle stake deposits. Admin-only.
     pub fn set_stake_token(env: Env, admin: Address, token: Address) {
         Self::require_admin(&env, &admin);
-        env.storage().instance().set(&StorageKey::StakeToken, &token);
+        env.storage()
+            .instance()
+            .set(&StorageKey::StakeToken, &token);
         env.events().publish(
             (Symbol::new(&env, "stake_token_updated"),),
             StakeTokenUpdated { token },
@@ -1581,7 +1626,9 @@ impl OracleVerifier {
         if min_stake < 0 {
             panic_with_error!(&env, Error::InvalidStakeAmount);
         }
-        env.storage().instance().set(&StorageKey::MinStake, &min_stake);
+        env.storage()
+            .instance()
+            .set(&StorageKey::MinStake, &min_stake);
         env.events().publish(
             (Symbol::new(&env, "min_stake_updated"),),
             MinStakeUpdated { min_stake },
@@ -1590,14 +1637,19 @@ impl OracleVerifier {
 
     /// Return the currently configured minimum oracle stake (defaults to 0).
     pub fn get_min_stake(env: Env) -> i128 {
-        env.storage().instance().get(&StorageKey::MinStake).unwrap_or(0)
+        env.storage()
+            .instance()
+            .get(&StorageKey::MinStake)
+            .unwrap_or(0)
     }
 
     /// Set the address slashed stake is transferred to. Admin-only. If never
     /// set, slashed stake stays locked in the contract.
     pub fn set_slash_treasury(env: Env, admin: Address, treasury: Address) {
         Self::require_admin(&env, &admin);
-        env.storage().instance().set(&StorageKey::SlashTreasury, &treasury);
+        env.storage()
+            .instance()
+            .set(&StorageKey::SlashTreasury, &treasury);
     }
 
     /// Deposit `amount` of the configured stake token toward `oracle`'s stake
@@ -1665,7 +1717,9 @@ impl OracleVerifier {
         }
         let key = StorageKey::GeoWeight(data_type.clone(), oracle.clone(), region.clone());
         env.storage().persistent().set(&key, &geo_weight_bps);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         env.events().publish(
             (Symbol::new(&env, "geo_weight_updated"),),
@@ -1728,14 +1782,28 @@ impl OracleVerifier {
             let age = now.saturating_sub(p.timestamp);
             if age <= max_age_seconds && p.confidence >= min_confidence {
                 let oracle_key = StorageKey::Oracle(data_type.clone(), p.oracle.clone());
-                let base_weight = match env.storage().persistent().get::<_, OracleEntry>(&oracle_key) {
+                let base_weight = match env
+                    .storage()
+                    .persistent()
+                    .get::<_, OracleEntry>(&oracle_key)
+                {
                     Some(entry) if entry.active => entry.weight,
                     _ => continue,
                 };
 
-                let geo_multiplier = Self::get_oracle_geo_weight(env.clone(), p.oracle.clone(), data_type.clone(), target_region.clone());
-                let effective_weight = ((base_weight as u64 * geo_multiplier as u64) / 10_000) as u32;
-                let effective_weight = if effective_weight == 0 { 1 } else { effective_weight };
+                let geo_multiplier = Self::get_oracle_geo_weight(
+                    env.clone(),
+                    p.oracle.clone(),
+                    data_type.clone(),
+                    target_region.clone(),
+                );
+                let effective_weight =
+                    ((base_weight as u64 * geo_multiplier as u64) / 10_000) as u32;
+                let effective_weight = if effective_weight == 0 {
+                    1
+                } else {
+                    effective_weight
+                };
 
                 if count < 100 {
                     values[count] = (p.value, effective_weight);
@@ -1797,7 +1865,9 @@ impl OracleVerifier {
     /// Admin-only: configure the challenge period duration in seconds for stake withdrawals.
     pub fn set_challenge_period(env: Env, admin: Address, period_seconds: u64) {
         Self::require_admin(&env, &admin);
-        env.storage().instance().set(&StorageKey::ChallengePeriod, &period_seconds);
+        env.storage()
+            .instance()
+            .set(&StorageKey::ChallengePeriod, &period_seconds);
         env.events().publish(
             (Symbol::new(&env, "challenge_period_updated"),),
             ChallengePeriodUpdated { period_seconds },
@@ -1830,7 +1900,11 @@ impl OracleVerifier {
         oracle.require_auth();
 
         let oracle_key = StorageKey::Oracle(data_type.clone(), oracle.clone());
-        if let Some(entry) = env.storage().persistent().get::<_, OracleEntry>(&oracle_key) {
+        if let Some(entry) = env
+            .storage()
+            .persistent()
+            .get::<_, OracleEntry>(&oracle_key)
+        {
             if entry.active {
                 panic_with_error!(&env, Error::OracleStillActive);
             }
@@ -1897,7 +1971,11 @@ impl OracleVerifier {
         oracle.require_auth();
 
         let oracle_key = StorageKey::Oracle(data_type.clone(), oracle.clone());
-        if let Some(entry) = env.storage().persistent().get::<_, OracleEntry>(&oracle_key) {
+        if let Some(entry) = env
+            .storage()
+            .persistent()
+            .get::<_, OracleEntry>(&oracle_key)
+        {
             if entry.active {
                 panic_with_error!(&env, Error::OracleStillActive);
             }
@@ -1980,7 +2058,11 @@ impl OracleVerifier {
         let remaining = current - slashed;
         env.storage().persistent().set(&stake_key, &remaining);
         let req_key = StorageKey::StakeWithdrawalReq(data_type.clone(), oracle.clone());
-        if let Some(mut req) = env.storage().persistent().get::<_, StakeWithdrawalRequest>(&req_key) {
+        if let Some(mut req) = env
+            .storage()
+            .persistent()
+            .get::<_, StakeWithdrawalRequest>(&req_key)
+        {
             req.amount = req.amount.saturating_sub(slashed);
             if req.amount <= 0 {
                 env.storage().persistent().remove(&req_key);
@@ -1989,8 +2071,16 @@ impl OracleVerifier {
             }
         }
 
-        if let Some(token_addr) = env.storage().instance().get::<_, Address>(&StorageKey::StakeToken) {
-            if let Some(treasury) = env.storage().instance().get::<_, Address>(&StorageKey::SlashTreasury) {
+        if let Some(token_addr) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&StorageKey::StakeToken)
+        {
+            if let Some(treasury) = env
+                .storage()
+                .instance()
+                .get::<_, Address>(&StorageKey::SlashTreasury)
+            {
                 token::Client::new(&env, &token_addr).transfer(
                     &env.current_contract_address(),
                     &treasury,
@@ -2006,7 +2096,11 @@ impl OracleVerifier {
             .unwrap_or(0);
         if min_stake > 0 && remaining < min_stake {
             let oracle_key = StorageKey::Oracle(data_type.clone(), oracle.clone());
-            if let Some(mut entry) = env.storage().persistent().get::<_, OracleEntry>(&oracle_key) {
+            if let Some(mut entry) = env
+                .storage()
+                .persistent()
+                .get::<_, OracleEntry>(&oracle_key)
+            {
                 if entry.active {
                     entry.active = false;
                     env.storage().persistent().set(&oracle_key, &entry);
@@ -2110,24 +2204,36 @@ impl OracleVerifier {
     }
 
     /// Admin-only: explicitly set or override an oracle's reputation score (0..=1000 bps) (issue #749).
-    pub fn set_reputation(env: Env, admin: Address, oracle: Address, data_type: Symbol, score: u32) {
+    pub fn set_reputation(
+        env: Env,
+        admin: Address,
+        oracle: Address,
+        data_type: Symbol,
+        score: u32,
+    ) {
         Self::require_admin(&env, &admin);
         if score > 1_000 {
             panic_with_error!(&env, Error::InvalidReputation);
         }
         let key = StorageKey::Reputation(data_type.clone(), oracle.clone());
-        let mut rep: OracleReputation = env.storage().persistent().get(&key).unwrap_or(OracleReputation {
-            oracle: oracle.clone(),
-            data_type: data_type.clone(),
-            total_submissions: 0,
-            accurate_submissions: 0,
-            score: 500,
-            last_updated: 0,
-        });
+        let mut rep: OracleReputation =
+            env.storage()
+                .persistent()
+                .get(&key)
+                .unwrap_or(OracleReputation {
+                    oracle: oracle.clone(),
+                    data_type: data_type.clone(),
+                    total_submissions: 0,
+                    accurate_submissions: 0,
+                    score: 500,
+                    last_updated: 0,
+                });
         rep.score = score;
         rep.last_updated = env.ledger().timestamp();
         env.storage().persistent().set(&key, &rep);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
     /// Currently configured reputation basis-point penalty (`0` if unset).
@@ -2274,11 +2380,7 @@ impl OracleVerifier {
     /// Permissionless enforcement for oracles that withhold data past
     /// `HeartbeatInterval`, ensuring silent operators cannot evade stale
     /// penalties by withholding submissions altogether. Returns `(slashed, reputation_lost)`.
-    pub fn penalize_missed_heartbeat(
-        env: Env,
-        data_type: Symbol,
-        oracle: Address,
-    ) -> (i128, u32) {
+    pub fn penalize_missed_heartbeat(env: Env, data_type: Symbol, oracle: Address) -> (i128, u32) {
         let entry: OracleEntry = env
             .storage()
             .persistent()
@@ -2310,7 +2412,10 @@ impl OracleVerifier {
         let baseline: u64 = env
             .storage()
             .persistent()
-            .get::<_, u64>(&StorageKey::LastSubmission(data_type.clone(), oracle.clone()))
+            .get::<_, u64>(&StorageKey::LastSubmission(
+                data_type.clone(),
+                oracle.clone(),
+            ))
             .or_else(|| {
                 env.storage()
                     .persistent()
@@ -2321,7 +2426,11 @@ impl OracleVerifier {
             })
             .unwrap_or(now);
         let penalty_key = StorageKey::LastHeartbeatPenalty(data_type.clone(), oracle.clone());
-        let last_penalized: u64 = env.storage().persistent().get(&penalty_key).unwrap_or(baseline);
+        let last_penalized: u64 = env
+            .storage()
+            .persistent()
+            .get(&penalty_key)
+            .unwrap_or(baseline);
         let active_since = baseline.max(last_penalized);
         if now <= active_since.saturating_add(interval) {
             return (0, 0);
@@ -2380,7 +2489,9 @@ impl OracleVerifier {
         let current_stake: i128 = env.storage().persistent().get(&stake_key).unwrap_or(0);
         let slashed = if slash_amount > 0 && current_stake > 0 {
             let s = slash_amount.min(current_stake);
-            env.storage().persistent().set(&stake_key, &(current_stake - s));
+            env.storage()
+                .persistent()
+                .set(&stake_key, &(current_stake - s));
             if let Some(token_addr) = env
                 .storage()
                 .instance()
@@ -2406,14 +2517,17 @@ impl OracleVerifier {
         let rep_key = StorageKey::Reputation(data_type.clone(), oracle.clone());
         let reputation_lost = if rep_penalty > 0 {
             let mut rep: OracleReputation =
-                env.storage().persistent().get(&rep_key).unwrap_or(OracleReputation {
-                    oracle: oracle.clone(),
-                    data_type: data_type.clone(),
-                    total_submissions: 0,
-                    accurate_submissions: 0,
-                    score: 500,
-                    last_updated: 0,
-                });
+                env.storage()
+                    .persistent()
+                    .get(&rep_key)
+                    .unwrap_or(OracleReputation {
+                        oracle: oracle.clone(),
+                        data_type: data_type.clone(),
+                        total_submissions: 0,
+                        accurate_submissions: 0,
+                        score: 500,
+                        last_updated: 0,
+                    });
             let applied = rep.score.min(rep_penalty);
             rep.score = rep.score.saturating_sub(rep_penalty);
             rep.last_updated = env.ledger().timestamp();
@@ -2451,13 +2565,18 @@ impl OracleVerifier {
         if threshold > guardians.len() {
             panic_with_error!(&env, Error::InvalidThreshold);
         }
-        env.storage().instance().set(&StorageKey::Guardians, &guardians);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Guardians, &guardians);
         env.storage()
             .instance()
             .set(&StorageKey::GuardianThreshold, &threshold);
         env.events().publish(
             (Symbol::new(&env, "guardians_updated"),),
-            GuardiansUpdated { guardians, threshold },
+            GuardiansUpdated {
+                guardians,
+                threshold,
+            },
         );
     }
 
@@ -2486,7 +2605,10 @@ impl OracleVerifier {
     /// registered, or `0` if none. `accept_admin` succeeds only once
     /// `now >= this + ADMIN_TRANSFER_TIMELOCK` (issue #356).
     pub fn get_pending_admin_since(env: Env) -> u64 {
-        env.storage().instance().get(&StorageKey::PendingAdminSince).unwrap_or(0)
+        env.storage()
+            .instance()
+            .get(&StorageKey::PendingAdminSince)
+            .unwrap_or(0)
     }
 
     /// Guardian approval for the pending upgrade. Once enough guardians have
@@ -2546,7 +2668,9 @@ impl OracleVerifier {
             env.storage().instance().remove(&StorageKey::PendingUpgrade);
             env.deployer().update_current_contract_wasm(new_wasm_hash);
         } else {
-            env.storage().instance().set(&StorageKey::PendingUpgrade, &pending);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingUpgrade, &pending);
         }
     }
 
@@ -2563,10 +2687,16 @@ impl OracleVerifier {
     /// Cancel a pending guardian approval for an admin change.
     pub fn cancel_pending_admin_change(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
-        if !env.storage().instance().has(&StorageKey::PendingAdminChange) {
+        if !env
+            .storage()
+            .instance()
+            .has(&StorageKey::PendingAdminChange)
+        {
             panic_with_error!(&env, Error::NoPendingUpgrade);
         }
-        env.storage().instance().remove(&StorageKey::PendingAdminChange);
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingAdminChange);
     }
 
     // ── Data Submission ───────────────────────────────────────────────────────
@@ -2619,14 +2749,7 @@ impl OracleVerifier {
         Self::require_oracle_for_plain_submit(&env, &oracle, &data_type);
         let now = env.ledger().timestamp();
         if Self::validate_and_store_plain_reading(
-            &env,
-            &oracle,
-            &data_type,
-            &key,
-            value,
-            confidence,
-            timestamp,
-            now,
+            &env, &oracle, &data_type, &key, value, confidence, timestamp, now,
         ) {
             // Issue #459: a fresh accepted submission clears any accumulated
             // stale count for this oracle + data_type, so a well-behaved oracle
@@ -2648,12 +2771,16 @@ impl OracleVerifier {
     /// and should not sit in plaintext on a public ledger.
     pub fn set_encryption_required(env: Env, admin: Address, data_type: Symbol, required: bool) {
         Self::require_admin(&env, &admin);
-        env.storage()
-            .instance()
-            .set(&StorageKey::EncryptionRequired(data_type.clone()), &required);
+        env.storage().instance().set(
+            &StorageKey::EncryptionRequired(data_type.clone()),
+            &required,
+        );
         env.events().publish(
             (Symbol::new(&env, "encryption_required_updated"),),
-            EncryptionRequiredUpdated { data_type, required },
+            EncryptionRequiredUpdated {
+                data_type,
+                required,
+            },
         );
     }
 
@@ -2667,10 +2794,10 @@ impl OracleVerifier {
     /// in future trigger verifications or aggregations.
     pub fn invalidate_data(env: Env, admin: Address, data_type: Symbol, key: String) {
         Self::require_admin(&env, &admin);
-        
+
         let storage_key = StorageKey::DataPoints(data_type.clone(), key.clone());
         env.storage().persistent().remove(&storage_key);
-        
+
         env.events().publish(
             (Symbol::new(&env, "oracle_data_invalidated"),),
             (data_type, key),
@@ -2781,7 +2908,9 @@ impl OracleVerifier {
         retained.push_back(new_point);
 
         env.storage().persistent().set(&dp_key, &retained);
-        env.storage().persistent().extend_ttl(&dp_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&dp_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         // Issue #459: fresh submission clears any accumulated stale count.
         Self::reset_stale_count(&env, &oracle, &data_type);
@@ -2800,7 +2929,11 @@ impl OracleVerifier {
 
     /// Return all encrypted submissions stored for (data_type, key), for an
     /// off-chain consumer holding the decryption key to decrypt and verify.
-    pub fn get_encrypted_data(env: Env, data_type: Symbol, key: String) -> Vec<EncryptedOracleDataPoint> {
+    pub fn get_encrypted_data(
+        env: Env,
+        data_type: Symbol,
+        key: String,
+    ) -> Vec<EncryptedOracleDataPoint> {
         env.storage()
             .persistent()
             .get(&StorageKey::EncryptedDataPoints(data_type, key))
@@ -2870,9 +3003,14 @@ impl OracleVerifier {
         let mut eligible_count = 0u32;
         for i in 0..points.len() {
             let p = points.get_unchecked(i);
-            if now.saturating_sub(p.timestamp) <= max_data_age && p.confidence >= min_confidence_val {
+            if now.saturating_sub(p.timestamp) <= max_data_age && p.confidence >= min_confidence_val
+            {
                 let oracle_key = StorageKey::Oracle(data_type.clone(), p.oracle.clone());
-                if let Some(entry) = env.storage().persistent().get::<_, OracleEntry>(&oracle_key) {
+                if let Some(entry) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, OracleEntry>(&oracle_key)
+                {
                     if entry.active && !Self::oracle_offline(&env, &data_type, &p.oracle) {
                         eligible_count += 1;
                     }
@@ -2914,7 +3052,11 @@ impl OracleVerifier {
             let p = points.get_unchecked(i);
             if now.saturating_sub(p.timestamp) <= max_data_age && p.confidence >= min_confidence {
                 let oracle_key = StorageKey::Oracle(data_type.clone(), p.oracle.clone());
-                if let Some(entry) = env.storage().persistent().get::<_, OracleEntry>(&oracle_key) {
+                if let Some(entry) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, OracleEntry>(&oracle_key)
+                {
                     if entry.active {
                         // Oracle is accurate if its value is within tolerance of the median
                         let diff = (p.value - median).abs();
@@ -2957,11 +3099,7 @@ impl OracleVerifier {
     /// Get weighted confidence score taking oracle reputation into account.
     /// Confidence scores from higher-reputation oracles contribute more weight
     /// to the final confidence value.
-    pub fn reputation_weighted_confidence(
-        env: Env,
-        data_type: Symbol,
-        key: String,
-    ) -> u32 {
+    pub fn reputation_weighted_confidence(env: Env, data_type: Symbol, key: String) -> u32 {
         let points: Vec<OracleDataPoint> = env
             .storage()
             .persistent()
@@ -2993,8 +3131,13 @@ impl OracleVerifier {
                 {
                     if entry.active && !Self::oracle_offline(&env, &data_type, &p.oracle) {
                         // Use effective weight which factors in oracle reputation
-                        let effective_weight = Self::get_effective_weight(env.clone(), p.oracle.clone(), data_type.clone());
-                        weighted_sum = weighted_sum.saturating_add((p.confidence as u64) * (effective_weight as u64));
+                        let effective_weight = Self::get_effective_weight(
+                            env.clone(),
+                            p.oracle.clone(),
+                            data_type.clone(),
+                        );
+                        weighted_sum = weighted_sum
+                            .saturating_add((p.confidence as u64) * (effective_weight as u64));
                         total_weight = total_weight.saturating_add(effective_weight as u64);
                     }
                 }
@@ -3143,7 +3286,8 @@ impl OracleVerifier {
         let active_oracle_count: u32 = oracle_list.len();
 
         // Calculate 95% confidence interval based on value spread and sample size
-        let (ci_lower, ci_upper) = Self::calculate_confidence_interval(&mut values[0..n], total_weight, median_value);
+        let (ci_lower, ci_upper) =
+            Self::calculate_confidence_interval(&mut values[0..n], total_weight, median_value);
 
         AggregatedData {
             median_value,
@@ -3198,9 +3342,14 @@ impl OracleVerifier {
         let mut eligible_count = 0u32;
         for i in 0..points.len() {
             let p = points.get_unchecked(i);
-            if now.saturating_sub(p.timestamp) <= max_data_age && p.confidence >= min_confidence_val {
+            if now.saturating_sub(p.timestamp) <= max_data_age && p.confidence >= min_confidence_val
+            {
                 let oracle_key = StorageKey::Oracle(data_type.clone(), p.oracle.clone());
-                if let Some(entry) = env.storage().persistent().get::<_, OracleEntry>(&oracle_key) {
+                if let Some(entry) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, OracleEntry>(&oracle_key)
+                {
                     if entry.active && !Self::oracle_offline(&env, &data_type, &p.oracle) {
                         eligible_count += 1;
                     }
@@ -3232,7 +3381,7 @@ impl OracleVerifier {
                 diff.abs() <= condition.tolerance
             }
         };
-        
+
         // Emit event for verification result to enable monitoring and auditing
         env.events().publish(
             (Symbol::new(&env, "verification_result"),),
@@ -3252,7 +3401,11 @@ impl OracleVerifier {
             let p = points.get_unchecked(i);
             if now.saturating_sub(p.timestamp) <= max_data_age && p.confidence >= min_confidence {
                 let oracle_key = StorageKey::Oracle(data_type.clone(), p.oracle.clone());
-                if let Some(entry) = env.storage().persistent().get::<_, OracleEntry>(&oracle_key) {
+                if let Some(entry) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, OracleEntry>(&oracle_key)
+                {
                     if entry.active {
                         let diff = (p.value - median).abs();
                         let accurate = diff <= tolerance;
@@ -3261,7 +3414,7 @@ impl OracleVerifier {
                 }
             }
         }
-        
+
         result
     }
 
@@ -3271,10 +3424,7 @@ impl OracleVerifier {
     /// Panics with `BatchTooLarge` above `MAX_ORACLE_VERIFY_BATCH` queries so an
     /// oversized batch fails with a typed error instead of exhausting the
     /// network's per-transaction limits (issue #982).
-    pub fn batch_verify_fresh(
-        env: Env,
-        queries: Vec<OracleReadingQuery>,
-    ) -> Vec<bool> {
+    pub fn batch_verify_fresh(env: Env, queries: Vec<OracleReadingQuery>) -> Vec<bool> {
         if queries.len() > MAX_ORACLE_VERIFY_BATCH {
             panic_with_error!(&env, Error::BatchTooLarge);
         }
@@ -3313,14 +3463,7 @@ impl OracleVerifier {
         for i in 0..submissions.len() {
             let (key, value, confidence, timestamp) = submissions.get_unchecked(i);
             if Self::validate_and_store_plain_reading(
-                &env,
-                &oracle,
-                &data_type,
-                &key,
-                value,
-                confidence,
-                timestamp,
-                now,
+                &env, &oracle, &data_type, &key, value, confidence, timestamp, now,
             ) {
                 any_stored = true;
             }
@@ -3471,7 +3614,9 @@ impl OracleVerifier {
             new_wasm_hash,
             approvals: Vec::new(&env),
         };
-        env.storage().instance().set(&StorageKey::PendingUpgrade, &pending);
+        env.storage()
+            .instance()
+            .set(&StorageKey::PendingUpgrade, &pending);
     }
 
     /// List all registered oracle addresses for a specific data_type.
@@ -3495,28 +3640,35 @@ impl OracleVerifier {
     /// Get the reputation score for an oracle.
     pub fn get_reputation(env: Env, oracle: Address, data_type: Symbol) -> OracleReputation {
         let key = StorageKey::Reputation(data_type.clone(), oracle.clone());
-        env.storage().persistent().get(&key).unwrap_or(OracleReputation {
-            oracle,
-            data_type,
-            total_submissions: 0,
-            accurate_submissions: 0,
-            score: 500, // Default 50% score for new oracles
-            last_updated: 0,
-        })
+        env.storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or(OracleReputation {
+                oracle,
+                data_type,
+                total_submissions: 0,
+                accurate_submissions: 0,
+                score: 500, // Default 50% score for new oracles
+                last_updated: 0,
+            })
     }
 
     /// Update oracle reputation based on whether submission was accurate.
     /// Called internally after aggregation to track oracle performance.
     fn update_reputation(env: &Env, oracle: &Address, data_type: &Symbol, accurate: bool) {
         let key = StorageKey::Reputation(data_type.clone(), oracle.clone());
-        let mut rep: OracleReputation = env.storage().persistent().get(&key).unwrap_or(OracleReputation {
-            oracle: oracle.clone(),
-            data_type: data_type.clone(),
-            total_submissions: 0,
-            accurate_submissions: 0,
-            score: 500,
-            last_updated: 0,
-        });
+        let mut rep: OracleReputation =
+            env.storage()
+                .persistent()
+                .get(&key)
+                .unwrap_or(OracleReputation {
+                    oracle: oracle.clone(),
+                    data_type: data_type.clone(),
+                    total_submissions: 0,
+                    accurate_submissions: 0,
+                    score: 500,
+                    last_updated: 0,
+                });
 
         rep.total_submissions += 1;
         if accurate {
@@ -3529,7 +3681,9 @@ impl OracleVerifier {
         rep.last_updated = env.ledger().timestamp();
 
         env.storage().persistent().set(&key, &rep);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         env.events().publish(
             (Symbol::new(env, "reputation_updated"),),
@@ -3604,11 +3758,8 @@ impl OracleVerifier {
         oracle: &Address,
         new_timestamp: u64,
     ) {
-        let storage_key = StorageKey::LastReadingTimestamp(
-            data_type.clone(),
-            key.clone(),
-            oracle.clone(),
-        );
+        let storage_key =
+            StorageKey::LastReadingTimestamp(data_type.clone(), key.clone(), oracle.clone());
         if let Some(last) = env.storage().persistent().get::<_, u64>(&storage_key) {
             if new_timestamp <= last {
                 panic_with_error!(env, Error::StaleReadingTimestamp);
@@ -3627,11 +3778,8 @@ impl OracleVerifier {
         oracle: &Address,
         timestamp: u64,
     ) {
-        let storage_key = StorageKey::LastReadingTimestamp(
-            data_type.clone(),
-            key.clone(),
-            oracle.clone(),
-        );
+        let storage_key =
+            StorageKey::LastReadingTimestamp(data_type.clone(), key.clone(), oracle.clone());
         env.storage().persistent().set(&storage_key, &timestamp);
         env.storage()
             .persistent()
@@ -3644,19 +3792,10 @@ impl OracleVerifier {
     /// records `now` as the new last-submission time for the stream and updates
     /// the per-(data_type, oracle) activity timestamp used by `oracle_offline`
     /// (issue #834).
-    fn enforce_rate_limit(
-        env: &Env,
-        data_type: &Symbol,
-        key: &String,
-        oracle: &Address,
-        now: u64,
-    ) {
+    fn enforce_rate_limit(env: &Env, data_type: &Symbol, key: &String, oracle: &Address, now: u64) {
         let min_interval = Self::get_min_submit_interval(env.clone());
-        let rate_key = StorageKey::LastKeySubmission(
-            data_type.clone(),
-            key.clone(),
-            oracle.clone(),
-        );
+        let rate_key =
+            StorageKey::LastKeySubmission(data_type.clone(), key.clone(), oracle.clone());
         if let Some(last) = env.storage().persistent().get::<_, u64>(&rate_key) {
             if now.saturating_sub(last) < min_interval {
                 panic_with_error!(env, Error::RateLimited);
@@ -3686,7 +3825,10 @@ impl OracleVerifier {
         env.storage().persistent().remove(&key);
         env.storage()
             .persistent()
-            .remove(&StorageKey::LastSubmission(data_type.clone(), oracle.clone()));
+            .remove(&StorageKey::LastSubmission(
+                data_type.clone(),
+                oracle.clone(),
+            ));
 
         let list_key = StorageKey::OracleList(data_type.clone());
         let list: Vec<Address> = env
@@ -3717,7 +3859,9 @@ impl OracleVerifier {
             .unwrap_or_else(|| panic_with_error!(&env, Error::OracleNotRegistered));
         entry.active = false;
         env.storage().persistent().set(&key, &entry);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         let list: Vec<Address> = env
             .storage()
@@ -3730,7 +3874,9 @@ impl OracleVerifier {
                 pruned.push_back(addr);
             }
         }
-        env.storage().instance().set(&StorageKey::OracleList(data_type.clone()), &pruned);
+        env.storage()
+            .instance()
+            .set(&StorageKey::OracleList(data_type.clone()), &pruned);
     }
 
     fn inactivity_limit(env: &Env) -> u64 {
@@ -3750,7 +3896,10 @@ impl OracleVerifier {
         let Some(last) = env
             .storage()
             .persistent()
-            .get::<_, u64>(&StorageKey::LastSubmission(data_type.clone(), oracle.clone()))
+            .get::<_, u64>(&StorageKey::LastSubmission(
+                data_type.clone(),
+                oracle.clone(),
+            ))
         else {
             // No accepted submission means there is no inactivity interval to
             // measure; newly registered oracles are not auto-deactivated.
@@ -3872,12 +4021,14 @@ impl OracleVerifier {
     /// based on the data type name, falling back to MAX_DATA_VALUE.
     fn get_data_type_max(env: &Env, data_type: &Symbol) -> i128 {
         // Check for explicit admin-configured range override
-        if let Some((_, max)) = env.storage()
+        if let Some((_, max)) = env
+            .storage()
             .persistent()
-            .get::<_, (i128, i128)>(&StorageKey::DataTypeRange(data_type.clone())) {
+            .get::<_, (i128, i128)>(&StorageKey::DataTypeRange(data_type.clone()))
+        {
             return max;
         }
-        
+
         // Use defaults based on data type name
         let sym_val = data_type.to_symbol_val();
         if let Ok(sym_str) = SymbolStr::try_from_val(env, &sym_val) {
@@ -4106,7 +4257,11 @@ impl OracleVerifier {
             let p = points.get_unchecked(i);
             if now.saturating_sub(p.timestamp) <= max_data_age && p.confidence >= min_confidence {
                 let oracle_key = StorageKey::Oracle(data_type.clone(), p.oracle.clone());
-                if let Some(entry) = env.storage().persistent().get::<_, OracleEntry>(&oracle_key) {
+                if let Some(entry) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, OracleEntry>(&oracle_key)
+                {
                     if entry.active && !Self::oracle_offline(env, data_type, &p.oracle) {
                         eligible_count += 1;
                     }
@@ -4156,7 +4311,11 @@ impl OracleVerifier {
                             panic_with_error!(env, Error::TooManyOracles);
                         }
                         // Use effective weight which factors in oracle reputation
-                        let effective_weight = Self::get_effective_weight(env.clone(), p.oracle.clone(), data_type.clone());
+                        let effective_weight = Self::get_effective_weight(
+                            env.clone(),
+                            p.oracle.clone(),
+                            data_type.clone(),
+                        );
                         values[n] = (p.value, effective_weight);
                         timestamps[n] = p.timestamp;
                         n += 1;
@@ -4182,7 +4341,9 @@ impl OracleVerifier {
 
         match Self::effective_aggregation_method(env, data_type) {
             AggregationMethod::WeightedMedian => Self::weighted_median(active_values, total_weight),
-            AggregationMethod::WeightedAverage => Self::weighted_average(active_values, total_weight),
+            AggregationMethod::WeightedAverage => {
+                Self::weighted_average(active_values, total_weight)
+            }
             AggregationMethod::Mean => Self::mean(active_values),
             AggregationMethod::TimeWeightedAverage => {
                 Self::time_weighted_average(env, active_values, active_timestamps)
@@ -4298,7 +4459,11 @@ impl OracleVerifier {
         let mut total_weighted_duration: i128 = 0;
         for i in 0..n {
             let (val, wt, ts) = active[i];
-            let end = if i + 1 < n { active[i + 1].2 } else { now.max(ts) };
+            let end = if i + 1 < n {
+                active[i + 1].2
+            } else {
+                now.max(ts)
+            };
             // A submission sharing its timestamp with the next (or with
             // "now") held for zero observed seconds; floor at 1 second so
             // it still contributes rather than vanishing from the average.
@@ -4329,13 +4494,13 @@ impl OracleVerifier {
         // Calculate standard deviation from the median (robust measure of spread)
         let n = values.len();
         let mut sum_sq_deviations: i128 = 0;
-        
+
         for (val, _wt) in values.iter() {
             let deviation = val.saturating_sub(median_value);
             let sq_deviation = deviation.saturating_mul(deviation);
             sum_sq_deviations = sum_sq_deviations.saturating_add(sq_deviation);
         }
-        
+
         // Avoid division by zero
         if sum_sq_deviations == 0 || n <= 1 {
             // No spread: return tight confidence interval around median
@@ -4344,12 +4509,12 @@ impl OracleVerifier {
 
         // Calculate variance (mean squared deviation)
         let variance = sum_sq_deviations / (n as i128);
-        
+
         // Approximate standard deviation using integer square root
         // For 95% CI with normal distribution: use ~2.0 standard errors
         // Standard error = stddev / sqrt(n)
         // So margin = 2.0 * sqrt(variance) / sqrt(n) ≈ 2.0 * sqrt(variance/n)
-        
+
         // Simplified: margin = 2 * sqrt(variance / n)
         // For fixed-point arithmetic, we compute this conservatively
         let margin = if n < 10 {
@@ -4377,9 +4542,9 @@ mod test;
 #[cfg(test)]
 mod test_advanced;
 #[cfg(test)]
-mod test_offline;
-#[cfg(test)]
 mod test_confidence_bounds;
+#[cfg(test)]
+mod test_offline;
 
 #[cfg(test)]
 mod test_monotonic;

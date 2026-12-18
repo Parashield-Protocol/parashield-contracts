@@ -309,7 +309,6 @@ pub struct AdminUpdated {
     pub new_admin: Address,
 }
 
-
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContractUpgraded {
@@ -575,7 +574,6 @@ pub struct StaleDataDetected {
     pub oldest_age: u64,
     pub max_age: u64,
 }
-
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

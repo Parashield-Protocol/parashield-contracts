@@ -129,7 +129,10 @@ fn offline_oracle_is_ignored_by_aggregation() {
     submit(&env, &client, &live, 50_000_000);
 
     // Detection off: both oracles count.
-    assert_eq!(client.get_aggregated(&weather(), &key(&env)).oracle_count, 2);
+    assert_eq!(
+        client.get_aggregated(&weather(), &key(&env)).oracle_count,
+        2
+    );
 
     client.set_oracle_inactivity_limit(&admin, &LIMIT);
     let agg = client.get_aggregated(&weather(), &key(&env));
@@ -256,7 +259,10 @@ fn missed_heartbeat_penalizes_withholding_and_prevents_gaming() {
 
     // Within heartbeat interval: no penalty applies.
     advance(&env, LIMIT);
-    assert_eq!(client.penalize_missed_heartbeat(&weather(), &oracle), (0, 0));
+    assert_eq!(
+        client.penalize_missed_heartbeat(&weather(), &oracle),
+        (0, 0)
+    );
 
     // Withholding submissions past the interval incurs missed-slot penalty even
     // if the oracle never submitted once.
@@ -264,14 +270,23 @@ fn missed_heartbeat_penalizes_withholding_and_prevents_gaming() {
     let (slashed, rep_lost) = client.penalize_missed_heartbeat(&weather(), &oracle);
     assert_eq!(slashed, 25_0000000i128);
     assert_eq!(rep_lost, 100);
-    assert_eq!(client.get_oracle_stake(&weather(), &oracle), 175_0000000i128);
+    assert_eq!(
+        client.get_oracle_stake(&weather(), &oracle),
+        175_0000000i128
+    );
     assert_eq!(client.get_reputation(&oracle, &weather()).score, 400);
 
     // Cannot double-charge within the same missed-slot window.
-    assert_eq!(client.penalize_missed_heartbeat(&weather(), &oracle), (0, 0));
+    assert_eq!(
+        client.penalize_missed_heartbeat(&weather(), &oracle),
+        (0, 0)
+    );
 
     // Submitting fresh data resets the missed-slot clock.
     submit(&env, &client, &oracle, 25_000_000);
     advance(&env, LIMIT);
-    assert_eq!(client.penalize_missed_heartbeat(&weather(), &oracle), (0, 0));
+    assert_eq!(
+        client.penalize_missed_heartbeat(&weather(), &oracle),
+        (0, 0)
+    );
 }

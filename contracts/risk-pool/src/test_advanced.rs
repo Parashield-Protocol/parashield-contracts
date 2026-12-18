@@ -129,7 +129,8 @@ fn accept_admin_rejected_one_second_before_timelock() {
     let (env, pool, _, admin, _, _, _) = setup_multi();
     let new_admin = Address::generate(&env);
     pool.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK - 1);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK - 1);
     pool.accept_admin(&new_admin);
 }
 
@@ -138,7 +139,8 @@ fn accept_admin_succeeds_exactly_at_and_after_timelock() {
     let (env, pool, _, admin, _, _, _) = setup_multi();
     let new_admin = Address::generate(&env);
     pool.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK);
     pool.accept_admin(&new_admin);
     assert_eq!(pool.get_admin(), new_admin);
     assert_eq!(pool.get_pending_admin_since(), 0);
@@ -149,7 +151,8 @@ fn accept_admin_succeeds_after_timelock() {
     let (env, pool, _, admin, _, _, _) = setup_multi();
     let new_admin = Address::generate(&env);
     pool.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK + 1);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK + 1);
     pool.accept_admin(&new_admin);
     assert_eq!(pool.get_admin(), new_admin);
     assert_eq!(pool.get_pending_admin_since(), 0);
@@ -162,7 +165,8 @@ fn accept_admin_rejected_for_wrong_caller() {
     let new_admin = Address::generate(&env);
     let wrong_caller = Address::generate(&env);
     pool.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK + 1);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK + 1);
     pool.accept_admin(&wrong_caller);
 }
 

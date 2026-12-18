@@ -129,7 +129,9 @@ fn guardian_upgrade_requires_unique_approvals_and_can_be_cancelled() {
 
     client.approve_upgrade(&guardian_one, &wasm_hash);
     assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 1);
-    assert!(client.try_approve_upgrade(&guardian_one, &wasm_hash).is_err());
+    assert!(client
+        .try_approve_upgrade(&guardian_one, &wasm_hash)
+        .is_err());
 
     client.cancel_pending_upgrade(&world.admin);
     assert!(client.get_pending_upgrade().is_none());

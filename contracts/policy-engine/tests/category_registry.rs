@@ -1,11 +1,7 @@
 use parashield_policy_engine::{
     CreateProductParams, PolicyEngine, PolicyEngineClient, TriggerComparison, TriggerType,
 };
-use soroban_sdk::{
-    symbol_short,
-    testutils::Address as _,
-    Address, Env, Symbol,
-};
+use soroban_sdk::{symbol_short, testutils::Address as _, Address, Env, Symbol};
 
 fn setup() -> (Env, Address, Address, PolicyEngineClient<'static>) {
     let env = Env::default();
@@ -20,7 +16,12 @@ fn setup() -> (Env, Address, Address, PolicyEngineClient<'static>) {
     (env, admin, usdc, client)
 }
 
-fn params(name: Symbol, category: Symbol, oracle_key: Symbol, expected_token: Address) -> CreateProductParams {
+fn params(
+    name: Symbol,
+    category: Symbol,
+    oracle_key: Symbol,
+    expected_token: Address,
+) -> CreateProductParams {
     CreateProductParams {
         name: soroban_sdk::String::from_str(expected_token.env(), &name.to_string()),
         category,
@@ -42,7 +43,12 @@ fn default_registered_categories_accepted() {
     let (_, admin, usdc, client) = setup();
     let pid = client.create_product(
         &admin,
-        &params(symbol_short!("p_crop"), symbol_short!("crop"), symbol_short!("kis2606"), usdc),
+        &params(
+            symbol_short!("p_crop"),
+            symbol_short!("crop"),
+            symbol_short!("kis2606"),
+            usdc,
+        ),
     );
     assert!(pid > 0);
 }
@@ -52,9 +58,17 @@ fn unregistered_category_is_rejected() {
     let (_, admin, usdc, client) = setup();
     let res = client.try_create_product(
         &admin,
-        &params(symbol_short!("p_bad"), symbol_short!("unreg"), symbol_short!("kis2606"), usdc),
+        &params(
+            symbol_short!("p_bad"),
+            symbol_short!("unreg"),
+            symbol_short!("kis2606"),
+            usdc,
+        ),
     );
-    assert!(res.is_err(), "Products with unregistered categories must be rejected");
+    assert!(
+        res.is_err(),
+        "Products with unregistered categories must be rejected"
+    );
 }
 
 #[test]
@@ -66,7 +80,12 @@ fn dynamic_category_registration_flow() {
     assert!(!client.is_category_registered(&new_cat));
     let err = client.try_create_product(
         &admin,
-        &params(symbol_short!("p_carb"), new_cat.clone(), symbol_short!("kis2606"), usdc.clone()),
+        &params(
+            symbol_short!("p_carb"),
+            new_cat.clone(),
+            symbol_short!("kis2606"),
+            usdc.clone(),
+        ),
     );
     assert!(err.is_err());
 
@@ -77,7 +96,12 @@ fn dynamic_category_registration_flow() {
     // Now creation succeeds
     let pid = client.create_product(
         &admin,
-        &params(symbol_short!("p_carb"), new_cat.clone(), symbol_short!("kis2606"), usdc.clone()),
+        &params(
+            symbol_short!("p_carb"),
+            new_cat.clone(),
+            symbol_short!("kis2606"),
+            usdc.clone(),
+        ),
     );
     assert!(pid > 0);
 
@@ -88,7 +112,12 @@ fn dynamic_category_registration_flow() {
     // Further creation is rejected
     let err2 = client.try_create_product(
         &admin,
-        &params(symbol_short!("p_carb2"), new_cat, symbol_short!("kis2607"), usdc),
+        &params(
+            symbol_short!("p_carb2"),
+            new_cat,
+            symbol_short!("kis2607"),
+            usdc,
+        ),
     );
     assert!(err2.is_err());
 }

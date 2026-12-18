@@ -11,7 +11,11 @@
 use parashield_oracle_verifier::{
     Error, OracleVerifier, OracleVerifierClient, TriggerComparison, TriggerCondition,
 };
-use soroban_sdk::{symbol_short, testutils::{Address as _, Ledger}, Address, Env, String, Symbol};
+use soroban_sdk::{
+    symbol_short,
+    testutils::{Address as _, Ledger},
+    Address, Env, String, Symbol,
+};
 
 const NOW_TS: u64 = 1_748_736_000;
 

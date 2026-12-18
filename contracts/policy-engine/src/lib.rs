@@ -23,8 +23,8 @@
 extern crate alloc;
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, token, Address,
-    BytesN, Env, IntoVal, String, Symbol, SymbolStr, TryFromVal, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, token,
+    Address, BytesN, Env, IntoVal, String, Symbol, SymbolStr, TryFromVal, Vec,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -34,7 +34,7 @@ pub use types::*;
 // ─── Storage TTL ──────────────────────────────────────────────────────────────
 
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
-use parashield_common::{TTL_THRESHOLD, TTL_EXTEND_TO, ADMIN_TRANSFER_TIMELOCK, ZERO_ADDRESS};
+use parashield_common::{ADMIN_TRANSFER_TIMELOCK, TTL_EXTEND_TO, TTL_THRESHOLD, ZERO_ADDRESS};
 const DEFAULT_MAX_PRODUCTS_PER_POOL: u32 = 100;
 const CURRENT_STORAGE_VERSION: u32 = 4;
 const MAX_BATCH_BUY: u32 = 20;
@@ -393,17 +393,19 @@ impl PolicyEngine {
         env.storage()
             .instance()
             .set(&StorageKey::OracleGuardian, &guardian);
-        env.events().publish(
-            (Symbol::new(&env, "oracle_guardian_updated"),),
-            guardian,
-        );
+        env.events()
+            .publish((Symbol::new(&env, "oracle_guardian_updated"),), guardian);
     }
 
     /// Propose an oracle contract replacement. A proposal cannot be replaced
     /// while pending, preventing an admin from resetting its review history.
     pub fn propose_oracle_change(env: Env, admin: Address, new_oracle: Address) {
         Self::require_admin(&env, &admin);
-        if env.storage().instance().has(&StorageKey::PendingOracleChange) {
+        if env
+            .storage()
+            .instance()
+            .has(&StorageKey::PendingOracleChange)
+        {
             panic_with_error!(&env, Error::OracleChangePending);
         }
         let oracle_str = new_oracle.to_string();
@@ -429,10 +431,8 @@ impl PolicyEngine {
         env.storage()
             .instance()
             .set(&StorageKey::PendingOracleChange, &change);
-        env.events().publish(
-            (Symbol::new(&env, "oracle_change_proposed"),),
-            change,
-        );
+        env.events()
+            .publish((Symbol::new(&env, "oracle_change_proposed"),), change);
     }
 
     /// Approve the pending replacement as the configured oracle guardian.
@@ -478,14 +478,14 @@ impl PolicyEngine {
         env.storage()
             .instance()
             .remove(&StorageKey::PendingOracleChange);
-        env.events().publish(
-            (Symbol::new(&env, "oracle_changed"),),
-            change.new_oracle,
-        );
+        env.events()
+            .publish((Symbol::new(&env, "oracle_changed"),), change.new_oracle);
     }
 
     pub fn get_pending_oracle_change(env: Env) -> Option<PendingOracleChange> {
-        env.storage().instance().get(&StorageKey::PendingOracleChange)
+        env.storage()
+            .instance()
+            .get(&StorageKey::PendingOracleChange)
     }
 
     // ── Product Management (admin only) ──────────────────────────────────────
@@ -684,11 +684,9 @@ impl PolicyEngine {
         env.storage()
             .persistent()
             .set(&normalized_name_key, &soroban_sdk::vec![&env, id]);
-        env.storage().persistent().extend_ttl(
-            &normalized_name_key,
-            TTL_THRESHOLD,
-            TTL_EXTEND_TO,
-        );
+        env.storage()
+            .persistent()
+            .extend_ttl(&normalized_name_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         let mut products: Vec<u128> = env
             .storage()
@@ -972,7 +970,16 @@ impl PolicyEngine {
         buyer.require_auth();
         Self::ensure_not_paused(&env);
         let now = env.ledger().timestamp();
-        Self::buy_policy_inner(&env, &buyer, product_id, coverage_amount, duration_days, oracle_key, now, &payment_token)
+        Self::buy_policy_inner(
+            &env,
+            &buyer,
+            product_id,
+            coverage_amount,
+            duration_days,
+            oracle_key,
+            now,
+            &payment_token,
+        )
     }
 
     /// Buy an insurance policy that starts at `start_time` instead of now.
@@ -993,7 +1000,16 @@ impl PolicyEngine {
     ) -> u128 {
         buyer.require_auth();
         Self::ensure_not_paused(&env);
-        Self::buy_policy_inner(&env, &buyer, product_id, coverage_amount, duration_days, oracle_key, start_time, &payment_token)
+        Self::buy_policy_inner(
+            &env,
+            &buyer,
+            product_id,
+            coverage_amount,
+            duration_days,
+            oracle_key,
+            start_time,
+            &payment_token,
+        )
     }
 
     /// Buy an insurance policy asserting that the premium rate matches product bounds (issue #741).
@@ -1014,7 +1030,16 @@ impl PolicyEngine {
             panic_with_error!(&env, Error::InvalidPremiumRate);
         }
         let now = env.ledger().timestamp();
-        Self::buy_policy_inner(&env, &buyer, product_id, coverage_amount, duration_days, oracle_key, now, &payment_token)
+        Self::buy_policy_inner(
+            &env,
+            &buyer,
+            product_id,
+            coverage_amount,
+            duration_days,
+            oracle_key,
+            now,
+            &payment_token,
+        )
     }
 
     /// Buy multiple policies in a single atomic transaction.
@@ -1065,7 +1090,7 @@ impl PolicyEngine {
         if start_time < env.ledger().timestamp() {
             panic_with_error!(env, Error::InvalidStartTime);
         }
-        
+
         // Validate oracle_key: must follow the documented 3..=9 alphanumeric format with at least one letter (issue #896).
         Self::validate_oracle_key(env, &oracle_key);
         // Addresses that control product configuration, oracle selection, or
@@ -1153,7 +1178,7 @@ impl PolicyEngine {
             product.premium_rate_bps,
             duration_days,
         );
-        
+
         // SECURITY FIX: reject payment if token does not match the product's expected token
         if payment_token != &product.expected_token {
             panic_with_error!(&env, Error::InvalidToken);
@@ -1161,7 +1186,11 @@ impl PolicyEngine {
 
         // SECURITY FIX: Transfer the calculated required premium amount, not any caller-provided value.
         // This ensures the premium matches the product's premium_rate.
-        token::Client::new(env, payment_token).transfer(buyer, &env.current_contract_address(), &required_premium);
+        token::Client::new(env, payment_token).transfer(
+            buyer,
+            &env.current_contract_address(),
+            &required_premium,
+        );
 
         let now = env.ledger().timestamp();
         let duration_secs = (duration_days as u64)
@@ -1170,7 +1199,7 @@ impl PolicyEngine {
         let end_time = start_time
             .checked_add(duration_secs)
             .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
-        
+
         // SECURITY FIX: Validate that start_time < end_time to prevent invalid policies.
         // Policies with start >= end are meaningless and should be rejected at purchase time.
         // This check protects against arithmetic edge cases and ensures policy duration is positive.
@@ -1242,7 +1271,12 @@ impl PolicyEngine {
     /// Cancel an active policy and refund the premium to the policyholder.
     /// Only the policyholder may cancel, and only while the policy is Active.
     /// `reason` is validated to be at most 256 bytes to prevent storage exhaustion.
-    pub fn cancel_policy(env: Env, policyholder: Address, policy_id: u128, reason: soroban_sdk::Bytes) -> i128 {
+    pub fn cancel_policy(
+        env: Env,
+        policyholder: Address,
+        policy_id: u128,
+        reason: soroban_sdk::Bytes,
+    ) -> i128 {
         policyholder.require_auth();
 
         // Validate reason length to prevent storage exhaustion from extremely long reasons (issue #724)
@@ -1449,7 +1483,10 @@ impl PolicyEngine {
         let timestamp = env.ledger().timestamp();
         env.events().publish(
             (Symbol::new(&env, "policy_expired"),),
-            PolicyExpired { policy_id, timestamp },
+            PolicyExpired {
+                policy_id,
+                timestamp,
+            },
         );
     }
 
@@ -1665,7 +1702,9 @@ impl PolicyEngine {
                 .get(&StorageKey::CategoryRegistry)
                 .unwrap_or_else(|| Vec::new(&env));
             categories.push_back(category.clone());
-            env.storage().instance().set(&StorageKey::CategoryRegistry, &categories);
+            env.storage()
+                .instance()
+                .set(&StorageKey::CategoryRegistry, &categories);
 
             env.events().publish(
                 (Symbol::new(&env, "category_registered"),),
@@ -1698,7 +1737,9 @@ impl PolicyEngine {
                 updated.push_back(cat);
             }
         }
-        env.storage().instance().set(&StorageKey::CategoryRegistry, &updated);
+        env.storage()
+            .instance()
+            .set(&StorageKey::CategoryRegistry, &updated);
 
         env.events().publish(
             (Symbol::new(&env, "category_unregistered"),),
@@ -1737,7 +1778,9 @@ impl PolicyEngine {
                 .get(&StorageKey::OracleDataTypeRegistry)
                 .unwrap_or_else(|| Vec::new(&env));
             types.push_back(data_type);
-            env.storage().instance().set(&StorageKey::OracleDataTypeRegistry, &types);
+            env.storage()
+                .instance()
+                .set(&StorageKey::OracleDataTypeRegistry, &types);
         }
     }
 
@@ -1798,13 +1841,19 @@ impl PolicyEngine {
         // Issue #457: reject a fresh proposal while one is already pending —
         // the armed transfer must complete (be accepted) before another can
         // be made, so the timelock clock can never be reset by re-proposing.
-        let pending: Option<Address> = env.storage().instance()
+        let pending: Option<Address> = env
+            .storage()
+            .instance()
             .get(&StorageKey::PendingAdmin)
             .unwrap_or(None);
         if pending.is_some() {
             panic_with_error!(&env, Error::AdminTransferPending);
         }
-        if env.storage().instance().has(&StorageKey::PendingAdminChange) {
+        if env
+            .storage()
+            .instance()
+            .has(&StorageKey::PendingAdminChange)
+        {
             panic_with_error!(&env, Error::AdminTransferPending);
         }
 
@@ -1854,7 +1903,9 @@ impl PolicyEngine {
         pending.approvals.push_back(guardian);
 
         if pending.approvals.len() >= Self::get_guardian_threshold(env.clone()) {
-            env.storage().instance().remove(&StorageKey::PendingAdminChange);
+            env.storage()
+                .instance()
+                .remove(&StorageKey::PendingAdminChange);
             env.storage()
                 .instance()
                 .set(&StorageKey::PendingAdmin, &new_admin);
@@ -1872,17 +1923,25 @@ impl PolicyEngine {
     /// guardian approvals. Use `cancel_admin_transfer` once it is armed.
     pub fn cancel_pending_admin_change(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
-        if !env.storage().instance().has(&StorageKey::PendingAdminChange) {
+        if !env
+            .storage()
+            .instance()
+            .has(&StorageKey::PendingAdminChange)
+        {
             panic_with_error!(&env, GuardianError::NoPendingUpgrade);
         }
-        env.storage().instance().remove(&StorageKey::PendingAdminChange);
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingAdminChange);
     }
 
     /// Cancel a pending admin transfer during the timelock window (#692).
     pub fn cancel_admin_transfer(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
         env.storage().instance().remove(&StorageKey::PendingAdmin);
-        env.storage().instance().remove(&StorageKey::PendingAdminSince);
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingAdminSince);
     }
 
     /// Accept the proposed admin. Only the proposed admin can call this, and
@@ -1899,8 +1958,11 @@ impl PolicyEngine {
             panic_with_error!(&env, Error::Unauthorized);
         }
         admin.require_auth();
-        let since: u64 = env.storage().instance()
-            .get(&StorageKey::PendingAdminSince).unwrap_or(0);
+        let since: u64 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingAdminSince)
+            .unwrap_or(0);
         if env.ledger().timestamp() < since.saturating_add(ADMIN_TRANSFER_TIMELOCK) {
             panic_with_error!(&env, Error::AdminTimelockNotExpired);
         }
@@ -1908,7 +1970,9 @@ impl PolicyEngine {
         env.storage().instance().set(&StorageKey::Admin, &admin);
         // Clear the proposal
         env.storage().instance().remove(&StorageKey::PendingAdmin);
-        env.storage().instance().remove(&StorageKey::PendingAdminSince);
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingAdminSince);
         // Emit event
         env.events().publish(
             (Symbol::new(&env, "admin_updated"),),
@@ -2118,17 +2182,17 @@ impl PolicyEngine {
     /// counters and mark it as counted so backfill remains strictly idempotent (issue #821).
     fn record_policy_created_in_stats(env: &Env, policy: &Policy) {
         let stats_key = StorageKey::ProductStats(policy.product_id);
-        let mut stats: ProductStats = env
-            .storage()
-            .persistent()
-            .get(&stats_key)
-            .unwrap_or(ProductStats {
-                product_id: policy.product_id,
-                total_policies: 0,
-                active_policies: 0,
-                total_coverage: 0,
-                total_premium_collected: 0,
-            });
+        let mut stats: ProductStats =
+            env.storage()
+                .persistent()
+                .get(&stats_key)
+                .unwrap_or(ProductStats {
+                    product_id: policy.product_id,
+                    total_policies: 0,
+                    active_policies: 0,
+                    total_coverage: 0,
+                    total_premium_collected: 0,
+                });
         stats.total_policies = stats
             .total_policies
             .checked_add(1)
@@ -2174,7 +2238,11 @@ impl PolicyEngine {
             return;
         }
         let stats_key = StorageKey::ProductStats(product_id);
-        if let Some(mut stats) = env.storage().persistent().get::<_, ProductStats>(&stats_key) {
+        if let Some(mut stats) = env
+            .storage()
+            .persistent()
+            .get::<_, ProductStats>(&stats_key)
+        {
             stats.active_policies = stats.active_policies.saturating_sub(1);
             env.storage().persistent().set(&stats_key, &stats);
             env.storage()
@@ -2424,13 +2492,18 @@ impl PolicyEngine {
                 }
             }
         }
-        env.storage().instance().set(&StorageKey::Guardians, &guardians);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Guardians, &guardians);
         env.storage()
             .instance()
             .set(&StorageKey::GuardianThreshold, &threshold);
         env.events().publish(
             (Symbol::new(&env, "guardians_updated"),),
-            GuardiansUpdated { guardians, threshold },
+            GuardiansUpdated {
+                guardians,
+                threshold,
+            },
         );
     }
 
@@ -2623,10 +2696,10 @@ mod test_advanced;
 // #[cfg(test)]
 // mod test_product_stats;
 #[cfg(test)]
-mod test_product_lifecycle;
-#[cfg(test)]
 mod test_admin_transfer;
 #[cfg(test)]
 mod test_create_products_json;
 #[cfg(test)]
 mod test_premium_vectors;
+#[cfg(test)]
+mod test_product_lifecycle;

@@ -83,7 +83,10 @@ fn stake_withdrawal_requires_challenge_period_and_succeeds_after_unlock() {
     // Request withdrawal - starts 7-day challenge period
     f.client.request_stake_withdrawal(&f.oracle, &weather());
 
-    let req = f.client.get_stake_withdrawal_request(&weather(), &f.oracle).unwrap();
+    let req = f
+        .client
+        .get_stake_withdrawal_request(&weather(), &f.oracle)
+        .unwrap();
     assert_eq!(req.amount, stake_amt);
     assert_eq!(req.requested_at, NOW_TS);
     let challenge_period = f.client.get_challenge_period();
@@ -92,14 +95,20 @@ fn stake_withdrawal_requires_challenge_period_and_succeeds_after_unlock() {
     // Early withdrawal fails
     f.env.ledger().set_timestamp(NOW_TS + challenge_period - 1);
     let early_res = f.client.try_withdraw_stake(&f.oracle, &weather());
-    assert_eq!(early_res.unwrap_err().unwrap(), Error::ChallengePeriodNotElapsed.into());
+    assert_eq!(
+        early_res.unwrap_err().unwrap(),
+        Error::ChallengePeriodNotElapsed.into()
+    );
 
     // After challenge period expires, withdrawal succeeds
     f.env.ledger().set_timestamp(NOW_TS + challenge_period + 1);
     f.client.withdraw_stake(&f.oracle, &weather());
 
     assert_eq!(f.client.get_oracle_stake(&weather(), &f.oracle), 0);
-    assert!(f.client.get_stake_withdrawal_request(&weather(), &f.oracle).is_none());
+    assert!(f
+        .client
+        .get_stake_withdrawal_request(&weather(), &f.oracle)
+        .is_none());
 
     let oracle_token_balance = token::Client::new(&f.env, &f.token_addr).balance(&f.oracle);
     assert_eq!(oracle_token_balance, 10_000_000);
@@ -126,7 +135,10 @@ fn stake_slashing_during_challenge_period_reduces_withdrawable_amount() {
 
     // Verify stake and pending request were reduced
     assert_eq!(f.client.get_oracle_stake(&weather(), &f.oracle), 600_000);
-    let req = f.client.get_stake_withdrawal_request(&weather(), &f.oracle).unwrap();
+    let req = f
+        .client
+        .get_stake_withdrawal_request(&weather(), &f.oracle)
+        .unwrap();
     assert_eq!(req.amount, 600_000);
 
     // Fast-forward past challenge period
@@ -168,7 +180,10 @@ fn full_slashing_during_challenge_period_voids_withdrawal() {
     // Attempting to withdraw after being completely slashed returns NoStakeWithdrawalRequest
     // because the pending withdrawal request was completely voided/removed upon full slash.
     let res = f.client.try_withdraw_stake(&f.oracle, &weather());
-    assert_eq!(res.unwrap_err().unwrap(), Error::NoStakeWithdrawalRequest.into());
+    assert_eq!(
+        res.unwrap_err().unwrap(),
+        Error::NoStakeWithdrawalRequest.into()
+    );
 }
 
 #[test]
@@ -180,11 +195,17 @@ fn cancel_stake_withdrawal_restores_pending_state() {
     f.client.remove_oracle(&f.admin, &f.oracle, &weather());
     f.client.request_stake_withdrawal(&f.oracle, &weather());
 
-    assert!(f.client.get_stake_withdrawal_request(&weather(), &f.oracle).is_some());
+    assert!(f
+        .client
+        .get_stake_withdrawal_request(&weather(), &f.oracle)
+        .is_some());
 
     // Cancel withdrawal
     f.client.cancel_stake_withdrawal(&f.oracle, &weather());
-    assert!(f.client.get_stake_withdrawal_request(&weather(), &f.oracle).is_none());
+    assert!(f
+        .client
+        .get_stake_withdrawal_request(&weather(), &f.oracle)
+        .is_none());
 
     // Stake still remains in contract
     assert_eq!(f.client.get_oracle_stake(&weather(), &f.oracle), stake_amt);
@@ -198,7 +219,17 @@ fn stake_deposit_is_recorded_and_challenge_period_is_enforced() {
 
     f.client.remove_oracle(&f.admin, &f.oracle, &weather());
     f.client.request_stake_withdrawal(&f.oracle, &weather());
-    let unlock_at = f.client.get_stake_withdrawal_request(&weather(), &f.oracle).unwrap().unlock_at;
+    let unlock_at = f
+        .client
+        .get_stake_withdrawal_request(&weather(), &f.oracle)
+        .unwrap()
+        .unlock_at;
     f.env.ledger().set_timestamp(unlock_at - 1);
-    assert_eq!(f.client.try_withdraw_stake(&f.oracle, &weather()).unwrap_err().unwrap(), Error::ChallengePeriodNotElapsed.into());
+    assert_eq!(
+        f.client
+            .try_withdraw_stake(&f.oracle, &weather())
+            .unwrap_err()
+            .unwrap(),
+        Error::ChallengePeriodNotElapsed.into()
+    );
 }

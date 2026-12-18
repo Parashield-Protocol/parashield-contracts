@@ -290,7 +290,8 @@ fn accept_admin_rejected_one_second_before_timelock() {
     let c = OracleVerifierClient::new(&env, &cid);
     let new_admin = Address::generate(&env);
     c.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK - 1);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK - 1);
     c.accept_admin(&new_admin);
 }
 
@@ -300,7 +301,8 @@ fn accept_admin_succeeds_exactly_at_and_after_timelock() {
     let c = OracleVerifierClient::new(&env, &cid);
     let new_admin = Address::generate(&env);
     c.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK);
     c.accept_admin(&new_admin);
     assert_eq!(c.get_admin(), new_admin);
     assert_eq!(c.get_pending_admin_since(), 0);
@@ -312,7 +314,8 @@ fn accept_admin_succeeds_after_timelock() {
     let c = OracleVerifierClient::new(&env, &cid);
     let new_admin = Address::generate(&env);
     c.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK + 1);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK + 1);
     c.accept_admin(&new_admin);
     assert_eq!(c.get_admin(), new_admin);
     assert_eq!(c.get_pending_admin_since(), 0);
@@ -602,7 +605,10 @@ fn test_aggregation_method_is_per_data_type() {
     let flight = Symbol::new(&env, "flight");
     client.set_aggregation_method(&admin, &flight, &AggregationMethod::Mean);
 
-    assert_eq!(client.get_aggregation_method(&flight), AggregationMethod::Mean);
+    assert_eq!(
+        client.get_aggregation_method(&flight),
+        AggregationMethod::Mean
+    );
     assert_eq!(
         client.get_aggregation_method(&wt()),
         AggregationMethod::WeightedMedian,
@@ -681,7 +687,10 @@ fn test_time_weighted_average_weights_longer_held_values_more() {
     // of how long each one held, so it lands far higher.
     client.set_aggregation_method(&admin, &wt(), &AggregationMethod::Mean);
     let mean = client.get_aggregated(&wt(), &kk(&env)).median_value;
-    assert_eq!(mean, 60_000_000, "plain mean ignores how long each value held");
+    assert_eq!(
+        mean, 60_000_000,
+        "plain mean ignores how long each value held"
+    );
 }
 
 #[test]
@@ -722,7 +731,10 @@ fn test_time_weighted_average_single_submission_returns_value() {
     client.submit_data(&o1, &wt(), &kk(&env), &42_000_000, &90u32, &t0);
 
     client.set_aggregation_method(&admin, &wt(), &AggregationMethod::TimeWeightedAverage);
-    assert_eq!(client.get_aggregated(&wt(), &kk(&env)).median_value, 42_000_000);
+    assert_eq!(
+        client.get_aggregated(&wt(), &kk(&env)).median_value,
+        42_000_000
+    );
 }
 
 #[test]
@@ -843,7 +855,13 @@ fn outlier_filtering_protects_mean_from_one_bad_oracle() {
     let (env, admin, cid) = setup();
     let c = OracleVerifierClient::new(&env, &cid);
     c.set_aggregation_method(&admin, &wt(), &AggregationMethod::Mean);
-    c.set_outlier_config(&admin, &wt(), &true, &DEFAULT_OUTLIER_THRESHOLD_MULTIPLIER_BPS, &DEFAULT_OUTLIER_MIN_SAMPLE_SIZE);
+    c.set_outlier_config(
+        &admin,
+        &wt(),
+        &true,
+        &DEFAULT_OUTLIER_THRESHOLD_MULTIPLIER_BPS,
+        &DEFAULT_OUTLIER_MIN_SAMPLE_SIZE,
+    );
 
     let oracles: std::vec::Vec<Address> = (0..5).map(|_| Address::generate(&env)).collect();
     for o in oracles.iter() {
@@ -871,7 +889,13 @@ fn outlier_filtering_never_drops_below_min_sample_size() {
     let (env, admin, cid) = setup();
     let c = OracleVerifierClient::new(&env, &cid);
     c.set_aggregation_method(&admin, &wt(), &AggregationMethod::Mean);
-    c.set_outlier_config(&admin, &wt(), &true, &DEFAULT_OUTLIER_THRESHOLD_MULTIPLIER_BPS, &4u32);
+    c.set_outlier_config(
+        &admin,
+        &wt(),
+        &true,
+        &DEFAULT_OUTLIER_THRESHOLD_MULTIPLIER_BPS,
+        &4u32,
+    );
 
     let oracles: std::vec::Vec<Address> = (0..4).map(|_| Address::generate(&env)).collect();
     for o in oracles.iter() {
@@ -936,7 +960,13 @@ fn mean_with_outlier(outlier: i128) -> i128 {
     }
 
     env.ledger().set_timestamp(1);
-    let values = [90_0000000i128, 100_0000000, 100_0000000, 110_0000000, outlier];
+    let values = [
+        90_0000000i128,
+        100_0000000,
+        100_0000000,
+        110_0000000,
+        outlier,
+    ];
     for (o, v) in oracles.iter().zip(values.iter()) {
         c.submit_data(o, &wt(), &kk(&env), v, &90u32, &1u64);
     }
@@ -1163,10 +1193,16 @@ fn large_values_near_max_data_value_do_not_overflow() {
         },
     );
 
-    assert_eq!(c.get_aggregated(&custom, &kk(&env)).median_value, expected_mid);
+    assert_eq!(
+        c.get_aggregated(&custom, &kk(&env)).median_value,
+        expected_mid
+    );
 
     c.set_aggregation_method(&admin, &custom, &AggregationMethod::Mean);
-    assert_eq!(c.get_aggregated(&custom, &kk(&env)).median_value, expected_mid);
+    assert_eq!(
+        c.get_aggregated(&custom, &kk(&env)).median_value,
+        expected_mid
+    );
 }
 
 /// All identical submissions produce MAD = 0; since every deviation is 0 and
@@ -1421,22 +1457,50 @@ fn cross_validation_between_data_types_boundary_and_removal() {
     );
 
     // Target (`temp`) has no data yet -> cross-validation is skipped gracefully.
-    c.submit_data(&o_weather, &wt(), &kk(&env), &100_000_000, &95u32, &(now - 10));
+    c.submit_data(
+        &o_weather,
+        &wt(),
+        &kk(&env),
+        &100_000_000,
+        &95u32,
+        &(now - 10),
+    );
 
     // Populate target `temp` = 25_000_000.
     c.submit_data(&o_temp, &temp, &kk(&env), &25_000_000, &95u32, &(now - 10));
 
     // Exact boundary: |35_000_000 - 25_000_000| = 10_000_000 <= 10_000_000 -> accepted.
-    c.submit_data(&o_weather, &wt(), &kk(&env), &35_000_000, &95u32, &(now - 5));
+    c.submit_data(
+        &o_weather,
+        &wt(),
+        &kk(&env),
+        &35_000_000,
+        &95u32,
+        &(now - 5),
+    );
     assert_eq!(c.get_data(&wt(), &kk(&env)).value, 35_000_000);
 
     // One unit over boundary: |35_000_001 - 25_000_000| = 10_000_001 > 10_000_000 -> rejected.
-    let res = c.try_submit_data(&o_weather, &wt(), &kk(&env), &35_000_001, &95u32, &(now - 4));
+    let res = c.try_submit_data(
+        &o_weather,
+        &wt(),
+        &kk(&env),
+        &35_000_001,
+        &95u32,
+        &(now - 4),
+    );
     assert_eq!(res, Err(Ok(Error::CrossValidationFailed.into())));
 
     // Remove rule -> large divergence now succeeds.
     c.remove_cross_validation_rule(&admin, &wt(), &temp);
-    c.submit_data(&o_weather, &wt(), &kk(&env), &100_000_000, &95u32, &(now - 3));
+    c.submit_data(
+        &o_weather,
+        &wt(),
+        &kk(&env),
+        &100_000_000,
+        &95u32,
+        &(now - 3),
+    );
     assert_eq!(c.get_data(&wt(), &kk(&env)).value, 100_000_000);
 }
 

@@ -44,7 +44,12 @@ fn setup() -> World {
         &Address::generate(&env),
     );
     pool.set_exit_delay(&admin, &DELAY);
-    World { env, pool, admin, usdc }
+    World {
+        env,
+        pool,
+        admin,
+        usdc,
+    }
 }
 
 #[test]
@@ -159,9 +164,9 @@ fn unaffordable_exit_stays_queued_and_does_not_revert_the_caller() {
 /// instead of leaving them to guess why nothing happened.
 #[test]
 fn unaffordable_exit_emits_exit_sweep_skipped() {
+    use crate::ExitSweepSkipped;
     use soroban_sdk::testutils::Events as _;
     use soroban_sdk::TryFromVal;
-    use crate::ExitSweepSkipped;
 
     let w = setup();
     let (leaver, shares) = deposit_and_queue(&w);
@@ -178,7 +183,10 @@ fn unaffordable_exit_emits_exit_sweep_skipped() {
     let reason = Symbol::new(&w.env, "insufficient_liquidity");
     let event_found = w.env.events().all().iter().any(|event| {
         event.0 == w.pool.address
-            && event.1.iter().any(|t| Symbol::try_from_val(&w.env, &t) == Ok(topic.clone()))
+            && event
+                .1
+                .iter()
+                .any(|t| Symbol::try_from_val(&w.env, &t) == Ok(topic.clone()))
             && match ExitSweepSkipped::try_from_val(&w.env, &event.2) {
                 Ok(data) => {
                     data.provider == leaver
@@ -188,7 +196,10 @@ fn unaffordable_exit_emits_exit_sweep_skipped() {
                 Err(_) => false,
             }
     });
-    assert!(event_found, "ExitSweepSkipped must report insufficient_liquidity for the skipped provider");
+    assert!(
+        event_found,
+        "ExitSweepSkipped must report insufficient_liquidity for the skipped provider"
+    );
     assert_eq!(w.pool.get_exit_info(&leaver).status, ExitStatus::Claimable);
 }
 
@@ -357,7 +368,10 @@ fn reserved_exit_shares_cannot_be_transferred() {
     let recipient = lp(&w);
     let shares = w.pool.deposit(&who, &AMOUNT, &0, &false);
     w.pool.request_exit(&who, &60_0000000i128);
-    assert!(w.pool.try_transfer_position(&who, &recipient, &shares).is_err());
+    assert!(w
+        .pool
+        .try_transfer_position(&who, &recipient, &shares)
+        .is_err());
 }
 
 /// Multi-batch `sweep_expired_exits` via `process_expired_exits`: with 7
@@ -397,7 +411,10 @@ fn sweep_expired_exits_multi_batch_wraparound_and_accounting_consistency() {
     assert_eq!(balance(&w, &w.pool.address), 3 * AMOUNT);
     for i in 0..5 {
         assert_eq!(balance(&w, &expired_lps[i]) - initial_balances[i], AMOUNT);
-        assert_eq!(w.pool.get_exit_info(&expired_lps[i]).status, ExitStatus::None);
+        assert_eq!(
+            w.pool.get_exit_info(&expired_lps[i]).status,
+            ExitStatus::None
+        );
     }
 
     // Batch 2 (max_scan = 5): cursor at 5 scans [5, 6, 7, 0, 1] (wraps around).
@@ -411,7 +428,10 @@ fn sweep_expired_exits_multi_batch_wraparound_and_accounting_consistency() {
     // Every expired LP was paid exactly AMOUNT (none skipped, none paid twice).
     for i in 0..7 {
         assert_eq!(balance(&w, &expired_lps[i]) - initial_balances[i], AMOUNT);
-        assert_eq!(w.pool.get_exit_info(&expired_lps[i]).status, ExitStatus::None);
+        assert_eq!(
+            w.pool.get_exit_info(&expired_lps[i]).status,
+            ExitStatus::None
+        );
         assert_eq!(w.pool.get_position(&expired_lps[i]).unwrap().shares, 0);
     }
     // Unexpired LP is still pending and unpaid.

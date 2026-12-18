@@ -86,7 +86,9 @@ fn event_payload<T: TryFromVal<Env, Val>>(env: &Env, topic: &str) -> Option<T> {
 #[test]
 fn deprecate_emits_released_name_and_oracle_key() {
     let w = setup();
-    let id = w.client.create_product(&w.admin, &params(&w, "Crop – Kisumu"));
+    let id = w
+        .client
+        .create_product(&w.admin, &params(&w, "Crop – Kisumu"));
 
     w.client.deprecate_product(&w.admin, &id);
 
@@ -130,10 +132,7 @@ fn paused_product_can_be_deprecated() {
     let id = w.client.create_product(&w.admin, &params(&w, "crop"));
     w.client.pause_product(&w.admin, &id);
     w.client.deprecate_product(&w.admin, &id);
-    assert_eq!(
-        w.client.get_product(&id).status,
-        ProductStatus::Deprecated
-    );
+    assert_eq!(w.client.get_product(&id).status, ProductStatus::Deprecated);
 }
 
 // ── #991: unpause_product ─────────────────────────────────────────────────────

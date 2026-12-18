@@ -142,7 +142,6 @@ fn create_proposal_title_too_long_fails() {
     );
 }
 
-
 #[test]
 fn create_proposal_increments_counter() {
     let (env, dao, _, voter1, _, target) = setup();
@@ -749,7 +748,10 @@ fn partial_execution_refunds_deposit_proportionally() {
     assert_eq!(gov_token.balance(&voter1), balance_before - deposit);
 
     dao.execute(&pid);
-    assert_eq!(gov_token.balance(&voter1), balance_before - deposit + deposit / 2);
+    assert_eq!(
+        gov_token.balance(&voter1),
+        balance_before - deposit + deposit / 2
+    );
     assert_eq!(dao.get_proposal(&pid).status, ProposalStatus::Executed);
 }
 
@@ -766,11 +768,12 @@ fn test_proposal_expires_after_voting_period() {
         &Bytes::from_slice(&env, b"Impact analysis: no material risk identified."),
     );
     // Move time past the voting period AND finalize delay buffer (24h)
-    env.ledger().with_mut(|l| l.timestamp += VOTING_PERIOD + (24 * 3600) + 1);
-    
+    env.ledger()
+        .with_mut(|l| l.timestamp += VOTING_PERIOD + (24 * 3600) + 1);
+
     // Finalize it without votes, it should fail
     dao.finalize(&pid);
-    
+
     let p = dao.get_proposal(&pid);
     assert_eq!(p.status, crate::ProposalStatus::Failed);
 }
@@ -778,11 +781,11 @@ fn test_proposal_expires_after_voting_period() {
 #[test]
 fn test_cancel_refunds_deposit_to_proposer() {
     let (env, dao, admin, voter1, _, target) = setup();
-    
+
     let config = dao.get_config();
     let gov_token = token::Client::new(&env, &config.gov_token);
     let balance_before = gov_token.balance(&voter1);
-    
+
     let args: Vec<Val> = Vec::new(&env);
     let pid = dao.create_proposal(
         &voter1,
@@ -792,11 +795,14 @@ fn test_cancel_refunds_deposit_to_proposer() {
         &args,
         &Bytes::from_slice(&env, b"Impact analysis: no material risk identified."),
     );
-    
-    assert_eq!(gov_token.balance(&voter1), balance_before - config.proposal_threshold);
-    
+
+    assert_eq!(
+        gov_token.balance(&voter1),
+        balance_before - config.proposal_threshold
+    );
+
     dao.cancel(&admin, &pid);
-    
+
     assert_eq!(gov_token.balance(&voter1), balance_before);
 }
 
@@ -970,7 +976,10 @@ fn low_turnout_history_decays_the_effective_quorum() {
     let eff = dao.get_effective_quorum();
     let _ = voter2;
 
-    assert!(eff.avg_participation_bps < 1_000, "turnout was below quorum");
+    assert!(
+        eff.avg_participation_bps < 1_000,
+        "turnout was below quorum"
+    );
     assert!(eff.quorum_bps <= eff.base_bps);
     assert!(
         eff.quorum_bps >= 1_000,
@@ -996,7 +1005,10 @@ fn healthy_turnout_does_not_decay_quorum() {
     let eff = dao.get_effective_quorum();
 
     assert!(eff.avg_participation_bps >= 1_000);
-    assert!(!eff.decayed, "participation at or above the bar decays nothing");
+    assert!(
+        !eff.decayed,
+        "participation at or above the bar decays nothing"
+    );
     assert_eq!(eff.quorum_bps, eff.base_bps);
 }
 
@@ -1261,9 +1273,7 @@ fn delegated_vote_markers_are_cleaned_up_on_finalize() {
 
     // Marker exists while proposal is active
     let marker = StorageKey::DelegatedVote(pid, voter1.clone());
-    assert!(env.as_contract(&dao.address, || {
-        env.storage().persistent().has(&marker)
-    }));
+    assert!(env.as_contract(&dao.address, || { env.storage().persistent().has(&marker) }));
 
     // Advance past voting period + finalize delay
     env.ledger()
@@ -1272,11 +1282,11 @@ fn delegated_vote_markers_are_cleaned_up_on_finalize() {
     dao.finalize(&pid);
 
     // Marker is cleaned up after finalization
+    assert!(!env.as_contract(&dao.address, || { env.storage().persistent().has(&marker) }));
     assert!(!env.as_contract(&dao.address, || {
-        env.storage().persistent().has(&marker)
-    }));
-    assert!(!env.as_contract(&dao.address, || {
-        env.storage().persistent().has(&StorageKey::DelegatedVoters(pid))
+        env.storage()
+            .persistent()
+            .has(&StorageKey::DelegatedVoters(pid))
     }));
 }
 
@@ -1346,7 +1356,10 @@ fn reclaim_deposit_refunds_proposer_after_timeout() {
         &args,
         &Bytes::from_slice(&env, b"Impact analysis: no material risk identified."),
     );
-    assert_eq!(gov_token.balance(&voter1), balance_before - config.proposal_threshold);
+    assert_eq!(
+        gov_token.balance(&voter1),
+        balance_before - config.proposal_threshold
+    );
 
     // Well past vote_end + DEPOSIT_RECLAIM_TIMEOUT, and nobody ever called finalize().
     env.ledger()
@@ -1392,8 +1405,7 @@ fn reclaim_deposit_after_finalize_fails() {
         .with_mut(|l| l.timestamp += VOTING_PERIOD + 301);
     dao.finalize(&pid);
 
-    env.ledger()
-        .with_mut(|l| l.timestamp += 14 * 24 * 3600 + 1);
+    env.ledger().with_mut(|l| l.timestamp += 14 * 24 * 3600 + 1);
     dao.reclaim_deposit(&pid);
 }
 
@@ -1570,8 +1582,14 @@ fn test_get_execution_audit_unexecuted_panics() {
 fn default_multipliers_leave_base_threshold_unchanged() {
     let (env, dao, _, voter1, _, target) = setup();
     let base = dao.get_config().proposal_threshold;
-    assert_eq!(dao.get_effective_threshold(&ProposalKind::Standard, &target), base);
-    assert_eq!(dao.get_effective_threshold(&ProposalKind::Upgrade, &target), base);
+    assert_eq!(
+        dao.get_effective_threshold(&ProposalKind::Standard, &target),
+        base
+    );
+    assert_eq!(
+        dao.get_effective_threshold(&ProposalKind::Upgrade, &target),
+        base
+    );
     let args: Vec<Val> = Vec::new(&env);
     let id = dao.create_proposal(
         &voter1,
@@ -1885,7 +1903,10 @@ fn time_weight_disabled_keeps_full_balance_weight() {
     let (env, dao, _, voter1, _, target) = setup();
     let pid = new_proposal(&env, &dao, &voter1, &target);
     dao.vote(&voter1, &pid, &VoteChoice::For);
-    assert_eq!(dao.get_vote(&pid, &voter1).unwrap().weight, 990_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&pid, &voter1).unwrap().weight,
+        990_000_0000000i128
+    );
 }
 
 #[test]
@@ -1895,7 +1916,10 @@ fn fresh_balance_counts_at_min_bps() {
     dao.set_time_weight(&admin, &true, &RAMP, &1_000u32);
     // voter2 never checkpointed: 10% of 500k.
     dao.vote(&voter2, &pid, &VoteChoice::For);
-    assert_eq!(dao.get_vote(&pid, &voter2).unwrap().weight, 50_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&pid, &voter2).unwrap().weight,
+        50_000_0000000i128
+    );
 }
 
 #[test]
@@ -1907,7 +1931,10 @@ fn checkpointed_balance_ramps_to_full_weight() {
     let pid = new_proposal(&env, &dao, &voter1, &target);
     dao.vote(&voter2, &pid, &VoteChoice::For);
     // Halfway: 10% + 90% * 50% = 55% of 500k.
-    assert_eq!(dao.get_vote(&pid, &voter2).unwrap().weight, 275_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&pid, &voter2).unwrap().weight,
+        275_000_0000000i128
+    );
 }
 
 #[test]
@@ -1918,7 +1945,10 @@ fn weight_is_capped_at_full_after_ramp() {
     env.ledger().with_mut(|l| l.timestamp += RAMP * 3);
     let pid = new_proposal(&env, &dao, &voter1, &target);
     dao.vote(&voter2, &pid, &VoteChoice::For);
-    assert_eq!(dao.get_vote(&pid, &voter2).unwrap().weight, 500_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&pid, &voter2).unwrap().weight,
+        500_000_0000000i128
+    );
 }
 
 #[test]
@@ -1932,7 +1962,10 @@ fn balance_added_after_checkpoint_counts_at_min_bps() {
     let pid = new_proposal(&env, &dao, &voter1, &target);
     dao.vote(&voter2, &pid, &VoteChoice::For);
     // 500k fully aged + 500k fresh at 10%.
-    assert_eq!(dao.get_vote(&pid, &voter2).unwrap().weight, 550_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&pid, &voter2).unwrap().weight,
+        550_000_0000000i128
+    );
 }
 
 #[test]
@@ -1947,7 +1980,10 @@ fn larger_balance_restarts_checkpoint_clock() {
     let pid = new_proposal(&env, &dao, &voter1, &target);
     dao.vote(&voter2, &pid, &VoteChoice::For);
     // The old age is not inherited: all 1M counts at 10%.
-    assert_eq!(dao.get_vote(&pid, &voter2).unwrap().weight, 100_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&pid, &voter2).unwrap().weight,
+        100_000_0000000i128
+    );
 }
 
 #[test]
@@ -1961,7 +1997,10 @@ fn selling_after_checkpoint_lowers_aged_amount() {
     dao.checkpoint_voting_power(&voter2); // lowers amount, keeps start
     let pid = new_proposal(&env, &dao, &voter1, &target);
     dao.vote(&voter2, &pid, &VoteChoice::For);
-    assert_eq!(dao.get_vote(&pid, &voter2).unwrap().weight, 100_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&pid, &voter2).unwrap().weight,
+        100_000_0000000i128
+    );
 }
 
 #[test]
@@ -1987,8 +2026,14 @@ fn vote_batch_uses_time_weighted_power() {
     dao.set_time_weight(&admin, &true, &RAMP, &1_000u32);
     let ids = soroban_sdk::vec![&env, p1, p2];
     dao.vote_batch(&voter2, &ids, &VoteChoice::For);
-    assert_eq!(dao.get_vote(&p1, &voter2).unwrap().weight, 50_000_0000000i128);
-    assert_eq!(dao.get_vote(&p2, &voter2).unwrap().weight, 50_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&p1, &voter2).unwrap().weight,
+        50_000_0000000i128
+    );
+    assert_eq!(
+        dao.get_vote(&p2, &voter2).unwrap().weight,
+        50_000_0000000i128
+    );
 }
 
 #[test]
@@ -1999,7 +2044,10 @@ fn delegated_weight_is_time_weighted() {
     let pid = new_proposal(&env, &dao, &voter1, &target);
     dao.vote(&voter1, &pid, &VoteChoice::For);
     // voter1 own 990k at 10% + voter2 500k at 10%.
-    assert_eq!(dao.get_vote(&pid, &voter1).unwrap().weight, 149_000_0000000i128);
+    assert_eq!(
+        dao.get_vote(&pid, &voter1).unwrap().weight,
+        149_000_0000000i128
+    );
 }
 
 #[test]
@@ -2465,7 +2513,9 @@ fn test_proposal_ttl_clamped_at_max_and_survives_to_execution() {
 
     let (ttl, max_ttl) = env.as_contract(&dao.address, || {
         (
-            env.storage().persistent().get_ttl(&StorageKey::Proposal(pid)),
+            env.storage()
+                .persistent()
+                .get_ttl(&StorageKey::Proposal(pid)),
             env.storage().max_ttl(),
         )
     });
@@ -2487,7 +2537,9 @@ fn test_terminal_proposal_keeps_readability_floor() {
     dao.cancel(&admin, &pid);
 
     let ttl = env.as_contract(&dao.address, || {
-        env.storage().persistent().get_ttl(&StorageKey::Proposal(pid))
+        env.storage()
+            .persistent()
+            .get_ttl(&StorageKey::Proposal(pid))
     });
     let expected_floor = (crate::GOVERNANCE_TTL_BUFFER_SECONDS / crate::LEDGER_SECONDS) as u32;
     assert!(ttl >= expected_floor);

@@ -145,14 +145,15 @@ fn submit_claim(w: &World) -> u128 {
     let usdc = token::StellarAssetClient::new(&w.env, &w.usdc);
     usdc.mint(&farmer, &100_000_000_000);
     usdc.mint(&w.policy.address, &10_000_000_000_000);
-    let policy_id =
-        w.policy
-            .buy_policy(&farmer, &product_id, &10_000_000_000, &30, &key, &w.usdc);
+    let policy_id = w
+        .policy
+        .buy_policy(&farmer, &product_id, &10_000_000_000, &30, &key, &w.usdc);
 
     let lp = Address::generate(&w.env);
     usdc.mint(&lp, &100_000_000_000);
     w.pool.deposit(&lp, &100_000_000_000, &0, &false);
-    w.pool.lock_for_policy(&w.admin, &policy_id, &10_000_000_000);
+    w.pool
+        .lock_for_policy(&w.admin, &policy_id, &10_000_000_000);
 
     w.claims.submit_claim(&farmer, &policy_id)
 }

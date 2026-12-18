@@ -32,7 +32,10 @@ fn test_crop_drought_insurance_json() {
     };
 
     // Verify all fields are set correctly
-    assert_eq!(params.name, SorobanString::from_str(&env, "Crop_Drought_Insurance"));
+    assert_eq!(
+        params.name,
+        SorobanString::from_str(&env, "Crop_Drought_Insurance")
+    );
     assert_eq!(params.category, Symbol::new(&env, "crop"));
     assert_eq!(params.oracle_key, Symbol::new(&env, "kis2606"));
     assert_eq!(params.expected_token, usdc_token);
@@ -69,7 +72,10 @@ fn test_flight_delay_insurance_json() {
     };
 
     // Verify all fields
-    assert_eq!(params.name, SorobanString::from_str(&env, "Flight_Delay_Insurance"));
+    assert_eq!(
+        params.name,
+        SorobanString::from_str(&env, "Flight_Delay_Insurance")
+    );
     assert_eq!(params.category, Symbol::new(&env, "flight"));
     assert_eq!(params.oracle_key, Symbol::new(&env, "flt001"));
     assert_eq!(params.expected_token, usdc_token);
@@ -106,7 +112,10 @@ fn test_defi_hack_insurance_json() {
     };
 
     // Verify all fields
-    assert_eq!(params.name, SorobanString::from_str(&env, "DeFi_Hack_Insurance"));
+    assert_eq!(
+        params.name,
+        SorobanString::from_str(&env, "DeFi_Hack_Insurance")
+    );
     assert_eq!(params.category, Symbol::new(&env, "defi"));
     assert_eq!(params.oracle_key, Symbol::new(&env, "defi001"));
     assert_eq!(params.expected_token, usdc_token);
@@ -143,7 +152,10 @@ fn test_natural_disaster_insurance_json() {
     };
 
     // Verify all fields
-    assert_eq!(params.name, SorobanString::from_str(&env, "Natural_Disaster_Insurance"));
+    assert_eq!(
+        params.name,
+        SorobanString::from_str(&env, "Natural_Disaster_Insurance")
+    );
     assert_eq!(params.category, Symbol::new(&env, "disaster"));
     assert_eq!(params.oracle_key, Symbol::new(&env, "dis001"));
     assert_eq!(params.expected_token, usdc_token);
