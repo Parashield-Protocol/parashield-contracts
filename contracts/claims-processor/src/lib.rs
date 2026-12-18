@@ -2585,6 +2585,10 @@ impl ClaimsProcessor {
     ///
     /// Capped at `MAX_ESCALATION_THRESHOLD` (90 days) so claims cannot be
     /// left Pending indefinitely with no recourse (issue #618).
+    ///
+    /// Note: the threshold is read dynamically when a claim is escalated,
+    /// so existing pending claims immediately use the new threshold without
+    /// rewriting stored claim metadata.
     pub fn set_escalation_threshold(env: Env, admin: Address, threshold: u64) {
         Self::require_admin(&env, &admin);
 
