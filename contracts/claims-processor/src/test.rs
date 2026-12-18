@@ -1092,12 +1092,12 @@ fn overdue_claims_can_be_listed() {
     let (w, claim_id, _buyer) = pending_claim();
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
 
-    assert_eq!(cp.get_escalatable_claims(&0, &50).len(), 0, "nothing overdue yet");
+    assert_eq!(cp.get_escalatable_claims().len(), 0, "nothing overdue yet");
 
     let now = w.env.ledger().timestamp();
     w.env.ledger().set_timestamp(now + 7 * 24 * 60 * 60 + 1);
 
-    let overdue = cp.get_escalatable_claims(&0, &50);
+    let overdue = cp.get_escalatable_claims();
     assert_eq!(overdue.len(), 1);
     assert_eq!(overdue.get_unchecked(0), claim_id);
 }
@@ -1113,23 +1113,7 @@ fn an_escalated_claim_leaves_the_pending_queue() {
 
     // A keeper sweeping pending claims should not keep retrying one that has
     // been handed to manual review.
-    assert_eq!(cp.get_escalatable_claims(&0, &50).len(), 0);
-}
-
-#[test]
-fn escalation_scan_is_bounded_by_offset_and_limit() {
-    let (w, claim_id, _buyer) = pending_claim();
-    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
-
-    let now = w.env.ledger().timestamp();
-    w.env.ledger().set_timestamp(now + 7 * 24 * 60 * 60 + 1);
-
-    assert_eq!(cp.count_pending_claims(), 1);
-    assert_eq!(cp.get_escalatable_claims(&0, &0).len(), 0, "zero limit scans nothing");
-    assert_eq!(cp.get_escalatable_claims(&1, &50).len(), 0, "window past the end is empty");
-    let page = cp.get_escalatable_claims(&0, &1);
-    assert_eq!(page.len(), 1);
-    assert_eq!(page.get_unchecked(0), claim_id);
+    assert_eq!(cp.get_escalatable_claims().len(), 0);
 }
 
 
@@ -1799,7 +1783,7 @@ fn test_non_admin_policyholder_still_files_claim() {
 fn test_payout_delay_within_bounds() {
     let w = deploy();
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
-    let delay: i64 = 365 * 24 * 60 * 60; // Exact max
+    let delay: u64 = 365 * 24 * 60 * 60; // Exact max
     cp.set_payout_delay(&w.admin, &delay);
     assert_eq!(cp.get_payout_delay(), delay as u64);
 }
