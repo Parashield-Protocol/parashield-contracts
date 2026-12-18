@@ -108,14 +108,34 @@ Target utilization: 60-80% (higher = more yield, higher tail risk).
 
 ### Proposal deposit refunds
 
-The proposer locks the configured threshold at creation. Failed proposals and
-admin-cancelled proposals refund the full locked amount. A passed proposal
-keeps its deposit escrowed through finalization until execution. The target may
-return a `u32` completion value in basis points (`0`–`10,000`); the DAO refunds
-that fraction of the original deposit and retains the rest. Existing targets
-that return unit or another non-`u32` value are treated as fully executed for
-backward compatibility. A target invocation that fails atomically produces no
-refund. Passed proposals that expire without execution retain the deposit.
+The proposer locks the effective threshold (`proposal.deposit`, scaled by any
+applicable impact or upgrade multiplier at creation time) as a proposal
+creation bond. Refund rules are determined solely by the proposal's terminal
+outcome and always use the creation-time `proposal.deposit` rather than the live
+`DaoConfig.proposal_threshold`:
+
+- **Defeated (`Failed`) via `finalize` / `finalize_batch`**: Proposals that fail
+  quorum, have zero partisan (`For`/`Against`) votes, or fail to reach
+  `majority_bps` refund `100%` of `proposal.deposit` to the proposer
+  immediately upon finalization.
+- **Defeated (`Failed`) via `reclaim_deposit`**: Unfinalized proposals past
+  `vote_end + DEPOSIT_RECLAIM_TIMEOUT` settle as `Failed` and refund `100%` of
+  `proposal.deposit` to the proposer.
+- **Admin-cancelled (`Cancelled`) via `cancel`**: Refund `100%` of
+  `proposal.deposit` to the proposer immediately upon cancellation.
+- **Passed (`Passed`) and executed (`execute`)**: `finalize` keeps
+  `proposal.deposit` escrowed in the DAO until `execute` runs after the
+  timelock. The target may return a `u32` completion value in basis points
+  (`0`–`10,000`); the DAO refunds that fraction of `proposal.deposit` and
+  retains the rest (a `0` return yields no refund). Existing targets that return
+  unit or another non-`u32` value are treated as `10,000` bps (full refund) for
+  backward compatibility. A target invocation that traps rolls back atomically
+  with no refund.
+- **Expired (`Expired`)**: Passed proposals that are not executed before
+  `execution_deadline` transition to `Expired` on `execute` and **forfeit** the
+  deposit (retained by the DAO; no refund).
+- **Vetoed (`is_vetoed`)**: Guardian-vetoed proposals are blocked from execution
+  (`ProposalVetoed`), so their deposit remains held in the DAO.
 
 ## Risk Categories
 

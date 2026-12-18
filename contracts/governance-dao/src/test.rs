@@ -806,6 +806,99 @@ fn test_cancel_refunds_deposit_to_proposer() {
     assert_eq!(gov_token.balance(&voter1), balance_before);
 }
 
+#[test]
+fn test_defeat_by_against_vote_refunds_full_deposit_to_proposer() {
+    let (env, dao, _, voter1, voter2, target) = setup();
+    let config = dao.get_config();
+    let gov_token = token::Client::new(&env, &config.gov_token);
+    let balance_before = gov_token.balance(&voter1);
+
+    let args: Vec<Val> = Vec::new(&env);
+    let pid = dao.create_proposal(
+        &voter1,
+        &Bytes::from_slice(&env, b"Defeated by against vote"),
+        &target,
+        &Symbol::new(&env, "update"),
+        &args,
+        &Bytes::from_slice(&env, b"Impact analysis: no material risk identified."),
+    );
+    let deposit = dao.get_proposal(&pid).deposit;
+    assert_eq!(gov_token.balance(&voter1), balance_before - deposit);
+
+    dao.vote(&voter2, &pid, &VoteChoice::Against);
+    env.ledger()
+        .with_mut(|l| l.timestamp += VOTING_PERIOD + (24 * 3600) + 1);
+
+    dao.finalize(&pid);
+    assert_eq!(dao.get_proposal(&pid).status, ProposalStatus::Failed);
+    assert_eq!(gov_token.balance(&voter1), balance_before);
+}
+
+#[test]
+fn test_defeat_by_missed_quorum_refunds_full_deposit_to_proposer() {
+    let (env, dao, _, voter1, _, target) = setup();
+    let config = dao.get_config();
+    let gov_token = token::Client::new(&env, &config.gov_token);
+    let balance_before = gov_token.balance(&voter1);
+
+    let args: Vec<Val> = Vec::new(&env);
+    let pid = dao.create_proposal(
+        &voter1,
+        &Bytes::from_slice(&env, b"Defeated by missed quorum"),
+        &target,
+        &Symbol::new(&env, "update"),
+        &args,
+        &Bytes::from_slice(&env, b"Impact analysis: no material risk identified."),
+    );
+    let deposit = dao.get_proposal(&pid).deposit;
+    assert_eq!(gov_token.balance(&voter1), balance_before - deposit);
+
+    env.ledger()
+        .with_mut(|l| l.timestamp += VOTING_PERIOD + (24 * 3600) + 1);
+
+    dao.finalize(&pid);
+    assert_eq!(dao.get_proposal(&pid).status, ProposalStatus::Failed);
+    assert_eq!(gov_token.balance(&voter1), balance_before);
+}
+
+#[test]
+fn test_passed_proposal_retains_deposit_until_execution_and_forfeits_on_expiry() {
+    let (env, dao, _, voter1, voter2, target) = setup();
+    let config = dao.get_config();
+    let gov_token = token::Client::new(&env, &config.gov_token);
+    let balance_before = gov_token.balance(&voter1);
+
+    let args: Vec<Val> = Vec::new(&env);
+    let pid = dao.create_proposal(
+        &voter1,
+        &Bytes::from_slice(&env, b"Expired after passing"),
+        &target,
+        &Symbol::new(&env, "update"),
+        &args,
+        &Bytes::from_slice(&env, b"Impact analysis: no material risk identified."),
+    );
+    let deposit = dao.get_proposal(&pid).deposit;
+
+    dao.vote(&voter1, &pid, &VoteChoice::For);
+    dao.vote(&voter2, &pid, &VoteChoice::For);
+    env.ledger()
+        .with_mut(|l| l.timestamp += VOTING_PERIOD + (24 * 3600) + 1);
+
+    dao.finalize(&pid);
+    dao.withdraw_tokens(&voter1, &pid);
+    assert_eq!(dao.get_proposal(&pid).status, ProposalStatus::Passed);
+    assert_eq!(gov_token.balance(&voter1), balance_before - deposit);
+
+    // Advance past execution_deadline and call execute(): transitions to Expired
+    // and forfeits the escrowed deposit to the DAO.
+    let deadline = dao.get_proposal(&pid).execution_deadline;
+    env.ledger().with_mut(|l| l.timestamp = deadline + 1);
+
+    dao.execute(&pid);
+    assert_eq!(dao.get_proposal(&pid).status, ProposalStatus::Expired);
+    assert_eq!(gov_token.balance(&voter1), balance_before - deposit);
+}
+
 // ── adaptive quorum (issue #374) ──────────────────────────────────────────────
 
 /// Create a proposal, cast `votes`, and finalize it. Returns the status.
