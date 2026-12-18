@@ -2327,7 +2327,7 @@ impl ClaimsProcessor {
         Self::claim_deadline(&env)
     }
 
-    /// Submit evidence files for a claim, rejecting zero hashes and enforcing max file count (issue #728, #747).
+    /// Append evidence files to a claim, rejecting zero hashes and enforcing the max total file count (issue #728, #747, #962).
     pub fn submit_claim_evidence(env: Env, claim_id: u128, claimant: Address, evidence_hashes: Vec<Bytes>) {
         Self::require_not_paused(&env);
         claimant.require_auth();
@@ -2357,7 +2357,14 @@ impl ClaimsProcessor {
             }
         }
         let key = StorageKey::ClaimEvidence(claim_id);
-        env.storage().persistent().set(&key, &evidence_hashes);
+        let mut combined: Vec<Bytes> = env.storage().persistent().get(&key).unwrap_or_else(|| Vec::new(&env));
+        for i in 0..evidence_hashes.len() {
+            combined.push_back(evidence_hashes.get_unchecked(i));
+        }
+        if combined.len() > MAX_EVIDENCE_FILES {
+            panic_with_error!(&env, Error::EvidenceLimitExceeded);
+        }
+        env.storage().persistent().set(&key, &combined);
         env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
@@ -2656,11 +2663,21 @@ impl ClaimsProcessor {
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound))
     }
 
-    /// Claim IDs that are Pending and past the escalation threshold.
-    ///
-    /// Lets a monitoring job find stuck claims in one call rather than probing
-    /// each one, which is what makes the threshold actionable in practice.
-    pub fn get_escalatable_claims(env: Env) -> Vec<u128> {
+    /// Number of entries in `PendingClaims`, the bound for paging `get_escalatable_claims`.
+    pub fn count_pending_claims(env: Env) -> u32 {
+        let pending: Vec<u128> = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingClaims)
+            .unwrap_or_else(|| Vec::new(&env));
+        pending.len()
+    }
+
+    /// Pending claim IDs past the escalation threshold, from the window of
+    /// `PendingClaims` starting at `offset` and at most `limit` entries long
+    /// (capped at `MAX_BATCH_SIZE`). Page with `offset += limit` until
+    /// `offset >= count_pending_claims()`.
+    pub fn get_escalatable_claims(env: Env, offset: u32, limit: u32) -> Vec<u128> {
         let pending: Vec<u128> = env
             .storage()
             .instance()
@@ -2678,7 +2695,8 @@ impl ClaimsProcessor {
         let mut cached_product_id: Option<u128> = None;
         let mut cached_threshold: u64 = Self::escalation_threshold(&env, None);
 
-        for i in 0..pending.len() {
+        let end = offset.saturating_add(limit.min(MAX_BATCH_SIZE)).min(pending.len());
+        for i in offset..end {
             let cid = pending.get_unchecked(i);
             if let Some(claim) = env
                 .storage()
@@ -2809,7 +2827,6 @@ impl ClaimsProcessor {
         claim_id: u128,
         id_type: Symbol,
     ) {
-        attester.require_auth();
         Self::require_admin_or_attester(&env, &attester);
 
         let mut claim: Claim = env
@@ -3122,6 +3139,7 @@ impl ClaimsProcessor {
 
     /// Panic unless `caller` is the admin or an authorized attester.
     fn require_admin_or_attester(env: &Env, caller: &Address) {
+        caller.require_auth();
         let admin: Address = env.storage().instance()
             .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
@@ -3296,10 +3314,16 @@ impl ClaimsProcessor {
             && cfg.coverage_score > 0
             && history.max_coverage_ever > 0
         {
-            let threshold = history
+            // An overflowing threshold is beyond any representable amount; treat it as anomalous
+            // rather than saturating to i128::MAX, which would silently disable the rule.
+            let anomalous = match history
                 .max_coverage_ever
-                .saturating_mul(cfg.coverage_anomaly_multiplier as i128);
-            if coverage_amount > threshold {
+                .checked_mul(cfg.coverage_anomaly_multiplier as i128)
+            {
+                Some(threshold) => coverage_amount > threshold,
+                None => true,
+            };
+            if anomalous {
                 score = score.saturating_add(cfg.coverage_score);
                 flags |= FRAUD_FLAG_COVERAGE;
             }
