@@ -244,3 +244,30 @@ fn remove_keeper_revokes_settlement_authority() {
     // `add_keeper` applies.
     client.remove_keeper(&d.admin, &keeper);
 }
+
+#[test]
+fn keeper_registry_is_capped_and_removal_frees_a_slot() {
+    let d = deploy();
+    let client = ClaimsProcessorClient::new(&d.env, &d.claims_id);
+    let mut keepers = Vec::new();
+
+    for _ in 0..MAX_KEEPERS {
+        let keeper = Address::generate(&d.env);
+        client.add_keeper(&d.admin, &keeper);
+        keepers.push(keeper);
+    }
+
+    let extra_keeper = Address::generate(&d.env);
+    let result = client.try_add_keeper(&d.admin, &extra_keeper);
+    assert_eq!(
+        contract_error(result),
+        Some(soroban_sdk::Error::from_contract_error(
+            Error::MaxKeepersReached as u32
+        ))
+    );
+    assert!(!client.is_keeper(&extra_keeper));
+
+    client.remove_keeper(&d.admin, &keepers[0]);
+    client.add_keeper(&d.admin, &extra_keeper);
+    assert!(client.is_keeper(&extra_keeper));
+}

@@ -84,3 +84,30 @@ fn get_registered_categories_contains_defaults() {
     let categories = client.get_registered_categories();
     assert!(categories.len() >= 5);
 }
+
+#[test]
+fn custom_oracle_data_type_uses_registered_trigger_class() {
+    let (_, admin, usdc, client) = setup();
+    let event_type = symbol_short!("events");
+    client.register_oracle_data_type(&admin, &event_type, &TriggerType::Binary);
+
+    let mut event_params = params(
+        symbol_short!("p_event"),
+        symbol_short!("crop"),
+        symbol_short!("key_ev"),
+        usdc.clone(),
+    );
+    event_params.oracle_data_type = event_type.clone();
+    event_params.trigger_type = TriggerType::Binary;
+    event_params.trigger_comparison = TriggerComparison::Equal;
+    client.create_product(&admin, &event_params);
+
+    let mut mismatch = params(
+        symbol_short!("p_mismat"),
+        symbol_short!("crop"),
+        symbol_short!("key_mis"),
+        usdc,
+    );
+    mismatch.oracle_data_type = event_type;
+    assert!(client.try_create_product(&admin, &mismatch).is_err());
+}

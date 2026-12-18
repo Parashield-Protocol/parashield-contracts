@@ -58,6 +58,22 @@ fn test_initialize_sets_admin_and_oracle() {
 }
 
 #[test]
+fn claims_processor_can_only_be_set_once() {
+    let (env, admin, _oracle, _usdc, contract_id) = setup();
+    let client = PolicyEngineClient::new(&env, &contract_id);
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+
+    client.set_claims_processor(&admin, &first);
+    let result = client.try_set_claims_processor(&admin, &second);
+
+    assert_eq!(
+        result.unwrap_err().unwrap(),
+        soroban_sdk::Error::from_contract_error(Error::AlreadyInitialized as u32)
+    );
+}
+
+#[test]
 fn test_initialize_accepts_any_address_type() {
     // Soroban's Address type is inherently valid; no prefix validation needed.
     let env = Env::default();

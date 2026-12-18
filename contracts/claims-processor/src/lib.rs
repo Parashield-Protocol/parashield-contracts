@@ -81,6 +81,8 @@ use parashield_common::{
 /// the whole batch down with it. Capping keeps every call within budget;
 /// callers with a longer queue simply invoke the function again.
 pub const MAX_BATCH_SIZE: u32 = 50;
+/// Maximum number of settlement keepers tracked by the contract.
+pub const MAX_KEEPERS: u32 = 50;
 
 // ─── Storage keys ─────────────────────────────────────────────────────────────
 
@@ -100,7 +102,9 @@ enum StorageKey {
     /// `Claim.status == ClaimStatus::Pending` (no duplicates, FIFO order).
     PendingClaims, // Vec<u128>
     Keeper(Address), // keeper whitelist: address → bool
-    Paused,          // bool — emergency pause state
+    /// Bounded list of registered keepers (max `MAX_KEEPERS`).
+    Keepers,
+    Paused, // bool — emergency pause state
     /// Proposed next admin awaiting `accept_admin` (issue #356).
     PendingAdmin,
     /// Ledger timestamp (u64) at which `PendingAdmin` was set, used to enforce
@@ -252,6 +256,10 @@ pub enum Error {
     PendingQueueFull = 45,
     /// More than `MAX_ORACLE_VERIFY_BATCH` oracle queries in one call (#982).
     BatchTooLarge = 46,
+    /// Adding a keeper would exceed `MAX_KEEPERS` (#980).
+    MaxKeepersReached = 47,
+    /// Existing keeper records must be imported before keeper operations resume.
+    KeeperRegistryMigrationRequired = 48,
 }
 
 /// Approximate Stellar ledger close time in seconds, used to convert
@@ -390,6 +398,9 @@ impl ClaimsProcessor {
         env.storage()
             .instance()
             .set(&StorageKey::PendingClaims, &Vec::<u128>::new(&env));
+        env.storage()
+            .instance()
+            .set(&StorageKey::Keepers, &Vec::<Address>::new(&env));
         env.storage().instance().set(&StorageKey::Paused, &false);
         env.storage()
             .instance()
@@ -429,6 +440,21 @@ impl ClaimsProcessor {
     pub fn add_keeper(env: Env, admin: Address, keeper: Address) {
         Self::require_admin(&env, &admin);
         Self::validate_stellar_address(&env, &keeper);
+
+        let mut keepers: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Keepers)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::KeeperRegistryMigrationRequired));
+        if keepers.contains(keeper.clone()) {
+            return;
+        }
+        if keepers.len() >= MAX_KEEPERS {
+            panic_with_error!(&env, Error::MaxKeepersReached);
+        }
+        keepers.push_back(keeper.clone());
+        env.storage().instance().set(&StorageKey::Keepers, &keepers);
+
         env.storage()
             .persistent()
             .set(&StorageKey::Keeper(keeper.clone()), &true);
@@ -453,16 +479,71 @@ impl ClaimsProcessor {
         env.storage()
             .persistent()
             .remove(&StorageKey::Keeper(keeper.clone()));
+        let mut keepers: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Keepers)
+            .unwrap_or_else(|| Vec::new(&env));
+        let mut idx: Option<u32> = None;
+        for i in 0..keepers.len() {
+            if keepers.get_unchecked(i) == keeper {
+                idx = Some(i);
+                break;
+            }
+        }
+        if let Some(i) = idx {
+            keepers.remove(i);
+            env.storage().instance().set(&StorageKey::Keepers, &keepers);
+        }
         env.events()
             .publish((Symbol::new(&env, "keeper_removed"),), keeper);
     }
 
+    /// Import existing keeper entries after upgrading from a version that did
+    /// not maintain a bounded registry. Unlisted legacy keepers are disabled.
+    pub fn migrate_keeper_registry(env: Env, admin: Address, keepers: Vec<Address>) {
+        Self::require_admin(&env, &admin);
+        if env.storage().instance().has(&StorageKey::Keepers) {
+            panic_with_error!(&env, Error::InvalidInput);
+        }
+        if keepers.len() > MAX_KEEPERS {
+            panic_with_error!(&env, Error::MaxKeepersReached);
+        }
+        for i in 0..keepers.len() {
+            let keeper = keepers.get_unchecked(i);
+            let mut duplicate = false;
+            for prior_index in 0..i {
+                if keepers.get_unchecked(prior_index) == keeper {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if !env
+                .storage()
+                .persistent()
+                .get::<_, bool>(&StorageKey::Keeper(keeper.clone()))
+                .unwrap_or(false)
+                || duplicate
+            {
+                panic_with_error!(&env, Error::InvalidInput);
+            }
+        }
+        env.storage().instance().set(&StorageKey::Keepers, &keepers);
+    }
+
     /// Whether `keeper` is currently authorized to settle claims.
     pub fn is_keeper(env: Env, keeper: Address) -> bool {
-        env.storage()
-            .persistent()
-            .get(&StorageKey::Keeper(keeper))
-            .unwrap_or(false)
+        let registered: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Keepers)
+            .unwrap_or_else(|| Vec::new(&env));
+        registered.contains(keeper.clone())
+            && env
+                .storage()
+                .persistent()
+                .get(&StorageKey::Keeper(keeper))
+                .unwrap_or(false)
     }
 
     // ── Claim Submission ─────────────────────────────────────────────────────
@@ -3492,11 +3573,17 @@ impl ClaimsProcessor {
     }
 
     fn require_keeper(env: &Env, caller: &Address) {
+        let keepers: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Keepers)
+            .unwrap_or_else(|| panic_with_error!(env, Error::KeeperRegistryMigrationRequired));
         let authorized: bool = env
             .storage()
             .persistent()
             .get(&StorageKey::Keeper(caller.clone()))
-            .unwrap_or(false);
+            .unwrap_or(false)
+            && keepers.contains(caller.clone());
         if !authorized {
             panic_with_error!(env, Error::Unauthorized);
         }

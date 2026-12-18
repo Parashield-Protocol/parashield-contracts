@@ -26,6 +26,26 @@ Oracle rotation is a three-step operation. The admin calls
 48-hour review period. A pending proposal cannot be replaced, an unapproved
 proposal cannot execute, and changing the guardian does not bypass the delay.
 
+## Immutable policy trigger terms
+
+There is no `update_product` entry point: product trigger terms cannot be
+changed after creation. `buy_policy` also copies the oracle data type,
+threshold, and comparison into each policy, and claim evaluation uses those
+policy snapshots. To offer different trigger terms, create a successor product;
+existing policies keep their original trigger configuration.
+
+The policy engine's claims-processor address is also one-time configuration.
+Set it to the deployed claims processor; it cannot later be reassigned through
+`set_claims_processor`.
+
+## Keeper registry cap
+
+The claims processor allows at most 50 registered keepers. Removing a keeper
+frees a slot. When upgrading a deployment that predates the bounded registry,
+the admin must call `migrate_keeper_registry` with the legacy keepers to retain
+their authority; omitted legacy keepers are disabled. The import is limited to
+the same 50-keeper cap.
+
 ## Claims processor guardian multisig
 
 The admin bootstraps the initial guardian set with `set_guardians`. Each
