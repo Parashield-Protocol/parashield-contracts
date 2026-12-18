@@ -38,6 +38,9 @@ pub enum ClaimResult {
     /// stale). The claim stays `Pending` in the queue and is retried on the
     /// next `process_claim` / `auto_process` / `batch_auto_process` call.
     OracleUnavailable,
+    /// The claim's coverage amount does not match its policy. Batch claim
+    /// processing returns this per-claim instead of aborting the whole batch.
+    CoverageMismatch,
 }
 
 /// A claim record stored on-chain.

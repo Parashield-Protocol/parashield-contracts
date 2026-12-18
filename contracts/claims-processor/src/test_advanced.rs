@@ -11,13 +11,88 @@ use parashield_policy_engine::{
 };
 use parashield_risk_pool::{RiskPool, RiskPoolClient};
 use soroban_sdk::{
+    contract, contractimpl,
     symbol_short,
     testutils::{Address as _, Ledger},
     token::StellarAssetClient,
-    Env,
+    Address, Env,
 };
 
 const COVERAGE: i128 = 1_000_000_000; // 100 USDC
+
+#[contract]
+pub struct ReentrantPayoutToken;
+
+#[contractimpl]
+impl ReentrantPayoutToken {
+    pub fn mint(env: Env, recipient: Address, amount: i128) {
+        let key = (symbol_short!("bal"), recipient);
+        let current: i128 = env.storage().instance().get(&key).unwrap_or(0);
+        env.storage().instance().set(&key, &(current + amount));
+    }
+
+    pub fn balance(env: Env, owner: Address) -> i128 {
+        env.storage()
+            .instance()
+            .get(&(symbol_short!("bal"), owner))
+            .unwrap_or(0)
+    }
+
+    pub fn arm(env: Env, claims_processor: Address, claim_id: u128) {
+        env.storage().instance().set(&symbol_short!("armed"), &true);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("claims"), &claims_processor);
+        env.storage().instance().set(&symbol_short!("claim"), &claim_id);
+    }
+
+    pub fn reentry_blocked(env: Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&symbol_short!("reentry_blocked"))
+            .unwrap_or(false)
+    }
+
+    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+        let from_key = (symbol_short!("bal"), from);
+        let to_key = (symbol_short!("bal"), to);
+        let from_balance: i128 = env.storage().instance().get(&from_key).unwrap_or(0);
+        let to_balance: i128 = env.storage().instance().get(&to_key).unwrap_or(0);
+        env.storage()
+            .instance()
+            .set(&from_key, &(from_balance - amount));
+        env.storage().instance().set(&to_key, &(to_balance + amount));
+
+        let armed: bool = env.storage().instance().get(&symbol_short!("armed")).unwrap_or(false);
+        if !armed {
+            return;
+        }
+        env.storage().instance().set(&symbol_short!("armed"), &false);
+
+        let claims_processor: Address = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("claims"))
+            .unwrap();
+        let claim_id: u128 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("claim"))
+            .unwrap();
+        let expected = soroban_sdk::Error::from_contract_error(
+            Error::PayoutDelayNotElapsed as u32,
+        );
+        let blocked = match ClaimsProcessorClient::new(&env, &claims_processor)
+            .try_claim_payout(&claim_id)
+        {
+            Err(Ok(error)) => error == expected,
+            _ => false,
+        };
+        env.storage()
+            .instance()
+            .set(&symbol_short!("reentry_blocked"), &blocked);
+    }
+}
 
 struct World {
     env: Env,
@@ -1080,6 +1155,115 @@ fn test_claim_payout_succeeds_after_delay_elapses() {
     // Claim's payout_ready_at is cleared after successful payout
     let claim = cp.get_claim(&claim_id);
     assert!(claim.payout_ready_at.is_none());
+}
+
+#[test]
+fn claim_payout_blocks_reentry_during_token_transfer() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.cost_estimate().budget().reset_unlimited();
+    env.ledger().with_mut(|ledger| ledger.timestamp = 1_000_000);
+
+    let admin = Address::generate(&env);
+    let keeper = Address::generate(&env);
+    let oracle_wallet = Address::generate(&env);
+    let buyer = Address::generate(&env);
+    let lp = Address::generate(&env);
+    let treasury = Address::generate(&env);
+    let backstop = Address::generate(&env);
+
+    let token_id = env.register(ReentrantPayoutToken, ());
+    let token = ReentrantPayoutTokenClient::new(&env, &token_id);
+    let oracle_id = env.register(OracleVerifier, ());
+    OracleVerifierClient::new(&env, &oracle_id).initialize(&admin);
+    OracleVerifierClient::new(&env, &oracle_id).add_oracle(
+        &admin,
+        &oracle_wallet,
+        &symbol_short!("weather"),
+        &90u32,
+    );
+
+    let pool_id = env.register(RiskPool, ());
+    let policy_engine_id = env.register(PolicyEngine, ());
+    let claims_id = env.register(ClaimsProcessor, ());
+    RiskPoolClient::new(&env, &pool_id).initialize(
+        &admin,
+        &token_id,
+        &treasury,
+        &backstop,
+        &symbol_short!("crop"),
+        &policy_engine_id,
+        &claims_id,
+    );
+    PolicyEngineClient::new(&env, &policy_engine_id).initialize(&admin, &token_id, &oracle_id);
+    ClaimsProcessorClient::new(&env, &claims_id).initialize(
+        &admin,
+        &policy_engine_id,
+        &pool_id,
+        &oracle_id,
+        &604_800u64,
+    );
+    let cp = ClaimsProcessorClient::new(&env, &claims_id);
+    cp.add_keeper(&admin, &keeper);
+    cp.set_payout_delay(&admin, &1i64);
+    PolicyEngineClient::new(&env, &policy_engine_id).set_claims_processor(&admin, &claims_id);
+
+    let product_id = PolicyEngineClient::new(&env, &policy_engine_id).create_product(
+        &admin,
+        &CreateProductParams {
+            name: soroban_sdk::String::from_str(&env, "reentry_test"),
+            category: symbol_short!("crop"),
+            oracle_key: symbol_short!("kis2606"),
+            expected_token: token_id.clone(),
+            trigger_type: TriggerType::Threshold,
+            oracle_data_type: symbol_short!("weather"),
+            trigger_threshold: 50_000_000,
+            trigger_comparison: TriggerComparison::LessThan,
+            coverage_min: 100_000_000,
+            coverage_max: 10_000_000_000,
+            premium_rate_bps: 500,
+            max_duration_days: 365,
+        },
+    );
+    token.mint(&buyer, &20_000_000_000);
+    token.mint(&lp, &20_000_000_000);
+    token.mint(&policy_engine_id, &20_000_000_000);
+    RiskPoolClient::new(&env, &pool_id).deposit(&lp, &10_000_000_000, &0, &false);
+    let policy_id = PolicyEngineClient::new(&env, &policy_engine_id).buy_policy(
+        &buyer,
+        &product_id,
+        &COVERAGE,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &token_id,
+    );
+    RiskPoolClient::new(&env, &pool_id).lock_for_policy(&admin, &policy_id, &COVERAGE);
+
+    let claim_id = cp.submit_claim(&buyer, &policy_id);
+    OracleVerifierClient::new(&env, &oracle_id).submit_data(
+        &oracle_wallet,
+        &symbol_short!("weather"),
+        &symbol_short!("kis2606"),
+        &20_000_000i128,
+        &95u32,
+        &env.ledger().timestamp(),
+    );
+    cp.process_claim(&keeper, &claim_id, &None);
+    env.ledger().with_mut(|ledger| ledger.timestamp += 1);
+
+    let buyer_before = token.balance(&buyer);
+    token.arm(&claims_id, &claim_id);
+    assert_eq!(cp.claim_payout(&claim_id), COVERAGE);
+
+    assert!(token.reentry_blocked());
+    assert_eq!(token.balance(&buyer) - buyer_before, COVERAGE);
+    assert_eq!(
+        PolicyEngineClient::new(&env, &policy_engine_id)
+            .get_policy(&policy_id)
+            .status,
+        PolicyStatus::Claimed
+    );
+    assert!(cp.get_claim(&claim_id).payout_ready_at.is_none());
 }
 
 #[test]

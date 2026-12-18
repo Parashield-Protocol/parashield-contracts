@@ -1196,6 +1196,21 @@ impl PolicyEngine {
     /// Mark a policy as Claimed and pay coverage to the policyholder.
     /// Only callable by the registered Claims Processor.
     pub fn pay_claim(env: Env, caller: Address, policy_id: u128) {
+        Self::pay_claim_inner(&env, &caller, policy_id, None);
+    }
+
+    /// Mark a policy as Claimed and pay a bounded partial amount to its holder.
+    /// Only callable by the registered Claims Processor.
+    pub fn pay_claim_amount(env: Env, caller: Address, policy_id: u128, payout_amount: i128) {
+        Self::pay_claim_inner(&env, &caller, policy_id, Some(payout_amount));
+    }
+
+    fn pay_claim_inner(
+        env: &Env,
+        caller: &Address,
+        policy_id: u128,
+        requested_amount: Option<i128>,
+    ) {
         Self::require_claims_processor(&env, &caller);
         let mut policy: Policy = Self::load_policy(&env, policy_id);
         match policy.status {
@@ -1204,20 +1219,26 @@ impl PolicyEngine {
             PolicyStatus::Cancelled => panic_with_error!(&env, Error::PolicyNotActive),
             PolicyStatus::Active => {}
         }
+        let payout_amount = requested_amount.unwrap_or(policy.coverage_amount);
+        if payout_amount < 0 || payout_amount > policy.coverage_amount {
+            panic_with_error!(&env, Error::CoverageOutOfRange);
+        }
         let usdc: Address = env
             .storage()
             .instance()
             .get(&StorageKey::UsdcToken)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
         let token_client = token::Client::new(&env, &usdc);
-        match token_client.try_transfer(
-            &env.current_contract_address(),
-            &policy.policyholder,
-            &policy.coverage_amount,
-        ) {
-            Ok(Ok(())) => {}
-            _ => {
-                panic_with_error!(&env, Error::InsufficientPool);
+        if payout_amount > 0 {
+            match token_client.try_transfer(
+                &env.current_contract_address(),
+                &policy.policyholder,
+                &payout_amount,
+            ) {
+                Ok(Ok(())) => {}
+                _ => {
+                    panic_with_error!(&env, Error::InsufficientPool);
+                }
             }
         }
 
@@ -1230,7 +1251,7 @@ impl PolicyEngine {
 
         env.events().publish(
             (Symbol::new(&env, "claim_paid"), policy_id),
-            (policy.policyholder.clone(), policy.coverage_amount),
+            (policy.policyholder.clone(), payout_amount),
         );
     }
 

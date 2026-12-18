@@ -40,6 +40,7 @@ trait IPolicyEngine {
     fn get_policy(env: Env, policy_id: u128) -> parashield_policy_engine::Policy;
     fn get_product(env: Env, product_id: u128) -> parashield_policy_engine::InsuranceProduct;
     fn pay_claim(env: Env, caller: Address, policy_id: u128);
+    fn pay_claim_amount(env: Env, caller: Address, policy_id: u128, payout_amount: i128);
     fn expire_policy(env: Env, caller: Address, policy_id: u128);
 }
 
@@ -844,6 +845,13 @@ impl ClaimsProcessor {
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
         let policy = PolicyEngineClient::new(env, &policy_engine)
             .get_policy(&claim.policy_id);
+
+        // Keep a corrupted claim from aborting the other items in a direct
+        // batch. Single-claim and auto-processing paths retain the typed
+        // contract error raised by `evaluate_and_settle`.
+        if claim.coverage_amount != policy.coverage_amount {
+            return ClaimResult::CoverageMismatch;
+        }
 
         Self::evaluate_and_settle(env, &mut claim, &policy, partial_payout_bps)
     }
@@ -2535,8 +2543,16 @@ impl ClaimsProcessor {
             .get(&StorageKey::RiskPool)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
 
-        PolicyEngineClient::new(&env, &policy_engine)
-            .pay_claim(&env.current_contract_address(), &claim.policy_id);
+        let policy_client = PolicyEngineClient::new(&env, &policy_engine);
+        if claim.status == ClaimStatus::PartiallyPaid {
+            policy_client.pay_claim_amount(
+                &env.current_contract_address(),
+                &claim.policy_id,
+                &paid_amount,
+            );
+        } else {
+            policy_client.pay_claim(&env.current_contract_address(), &claim.policy_id);
+        }
         RiskPoolClient::new(&env, &risk_pool)
             .release_for_claim(&env.current_contract_address(), &claim.policy_id);
 
@@ -2844,12 +2860,11 @@ impl ClaimsProcessor {
     /// persisted, its pending-queue entry is removed, and a settlement event is
     /// emitted so the outcome is observable off-chain.
     ///
-    /// Every settlement entry point that evaluates a single oracle trigger —
-    /// `process_claim` (and `batch_process_claims` through it),
-    /// `auto_process` and `batch_auto_process` (through `auto_process`) —
-    /// funnels through here, so the CoverageMismatch guard lives here rather
-    /// than in any one caller (issue #828). It runs before the oracle call
-    /// and before any claim state is written or any token is transferred.
+    /// Single-claim and automatic settlement paths funnel through here, so
+    /// the CoverageMismatch guard runs before the oracle call and before any
+    /// claim state is written or any token is transferred. Direct
+    /// `batch_process_claims` converts that mismatch to a per-item result
+    /// before reaching this helper, preserving the rest of the batch.
     fn evaluate_and_settle(
         env: &Env,
         claim: &mut Claim,
@@ -2948,7 +2963,11 @@ impl ClaimsProcessor {
                 ClaimResult::Paid
             } else {
                 // Partial payment
-                let paid = claim.coverage_amount * (effective_bps as i128) / 10_000;
+                let numerator = claim.coverage_amount
+                    .checked_mul(effective_bps as i128)
+                    .and_then(|value| value.checked_add(9_999))
+                    .unwrap_or_else(|| panic_with_error!(env, Error::PayoutExceedsCoverage));
+                let paid = numerator / 10_000;
                 if paid > claim.coverage_amount {
                     panic_with_error!(env, Error::PayoutExceedsCoverage);
                 }
@@ -2960,7 +2979,11 @@ impl ClaimsProcessor {
                     claim.payout_ready_at = Some(now.saturating_add(payout_delay));
                 } else {
                     PolicyEngineClient::new(env, &policy_engine)
-                        .pay_claim(&env.current_contract_address(), &claim.policy_id);
+                        .pay_claim_amount(
+                            &env.current_contract_address(),
+                            &claim.policy_id,
+                            &paid,
+                        );
                     RiskPoolClient::new(env, &risk_pool)
                         .release_for_claim(&env.current_contract_address(), &claim.policy_id);
                 }

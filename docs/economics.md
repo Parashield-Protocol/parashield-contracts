@@ -70,6 +70,13 @@ Trigger condition met (oracle confirms)
   RiskPool releases capital lock for this policy
 ```
 
+Full payouts transfer the policy's coverage amount. For a partial payout, the
+Claims Processor calculates `ceil(coverage_amount * payout_bps / 10,000)` in
+integer stroops and passes that exact amount to the Policy Engine. Rounding up
+avoids systematically shorting fractional-stroop results and can add less than
+one stroop relative to the exact ratio. Premiums also round up, so both premium
+collection and partial payout use ceiling division.
+
 ## LP Share Mechanics
 
 - First deposit: 1 share = 1 USDC (no dilution risk at launch)
