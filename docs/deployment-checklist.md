@@ -28,7 +28,10 @@ Complete every step in order. Do not skip.
 
 - [ ] Read through `./scripts/deploy_mainnet.sh` — understand every step
 - [ ] Announce maintenance window in Discord/Telegram
-- [ ] Run `./scripts/deploy_mainnet.sh` — type `DEPLOY MAINNET` when prompted
+- [ ] Run `./scripts/deploy_mainnet.sh --dry-run` and record the planned
+      contract IDs and WASM hashes (nothing is submitted)
+- [ ] Run `./scripts/deploy_mainnet.sh`, check that the plan matches the dry
+      run, then type `DEPLOY MAINNET` when prompted
 - [ ] Verify each contract ID on Stellar Expert (mainnet)
 - [ ] Call `initialize()` on each contract via signed transaction, **in the
       order and with the arguments listed in

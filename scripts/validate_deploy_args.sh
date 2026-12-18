@@ -72,7 +72,7 @@ validate_args() {
     log "  Signature: $(echo "$signature" | tr '\n' ' ' | sed 's/  */ /g')"
     
     for arg in "${expected_args[@]}"; do
-        if ! echo "$signature" | grep -q "$arg"; then
+        if ! grep -q -- "$arg" <<< "$signature"; then
             err "  Missing expected argument: $arg"
         else
             log "  ✓ $arg"
@@ -120,7 +120,7 @@ validate_args "parashield-policy-engine" "set_claims_processor" \
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 
-if [ $FAILED -eq 0 ]; then
+if [ "$FAILED" -eq 0 ]; then
     log ""
     log "✓ All deployment script arguments match contract signatures"
     exit 0
