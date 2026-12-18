@@ -57,6 +57,13 @@ pub const MIN_DEPOSIT: i128 = 100_000;
 /// Enforces that calculated shares cannot be 0 or infinitesimal when depositing into large pools.
 pub const MIN_SHARES: i128 = 1;
 
+/// Fixed precision multiplier applied on initial 1:1 USDC-to-share bootstrap.
+const SHARE_SCALE: i128 = 1_000_000_000;
+
+/// Permanently unowned dead shares burned/locked on initial bootstrap to defeat
+/// first-depositor share-price inflation attacks (#998).
+const DEAD_SHARES: i128 = 1_000;
+
 /// Default ceiling on `total_locked / total_deposited`, in basis points.
 ///
 /// 8_000 (80%) provides a safer default buffer against correlated risk.
@@ -467,35 +474,8 @@ impl RiskPool {
             panic_with_error!(&env, Error::PoolCapExceeded);
         }
         
-        // Issue #802: the previous guard rejected deposits when
-        // utilization >= max_utilization_bps. That is backwards: deposits
-        // increase total_deposited, which REDUCES utilization (total_locked is
-        // unchanged). Blocking deposits prevents the pool from raising the
-        // capital needed to lower utilization. The utilization cap belongs on
-        // lock_for_claim (where total_locked increases), not here.
-
-        // Both branches use checked arithmetic: a share calculation that
-        // cannot be represented traps as a typed `Overflow` rather than
-        // silently wrapping or truncating (issue #454).
-        let mut burn_shares = 0i128;
-        let new_shares = if total_shares == 0 {
-            let minted = amount.checked_mul(1_000_000_000)  // 1 share = 1 USDC * 1e9 precision
-                .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
-            // SECURITY FIX: first-depositor attack mitigation
-            // Permanently lock the first 1,000 shares to prevent a first depositor
-            // from manipulating the share price to steal from subsequent depositors.
-            burn_shares = 1_000;
-            if minted <= burn_shares {
-                panic_with_error!(&env, Error::DepositTooSmall);
-            }
-            minted - burn_shares
-        } else {
-            // Issue #621: integer division truncates toward zero; the
-            // MIN_SHARES guard below catches the resulting 0 case.
-            amount.checked_mul(total_shares)
-                .and_then(|v| v.checked_div(total_deposited))
-                .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow))
-        };
+        let (new_shares, burn_shares) =
+            Self::compute_deposit_shares(&env, amount, total_deposited, total_shares);
 
         // Issue #454 / #493: `amount * total_shares / total_deposited` truncates
         // toward zero, so a deposit that is small relative to the pool can
@@ -633,6 +613,58 @@ impl RiskPool {
         Self::withdraw_inner(env.clone(), provider, shares)
     }
 
+    /// Compute `(lp_shares, burn_shares)` for a deposit of `amount`.
+    ///
+    /// Anchors zero-`shareSupply` bootstrap with `DEAD_SHARES` permanently
+    /// locked unowned shares, prevents zero-`total_deposited` division by zero,
+    /// and prevents a first depositor from capturing pre-existing `total_deposited`
+    /// when `total_shares == 0` (#998).
+    fn compute_deposit_shares(
+        env: &Env,
+        amount: i128,
+        total_deposited: i128,
+        total_shares: i128,
+    ) -> (i128, i128) {
+        if total_shares == 0 {
+            let minted = amount
+                .checked_mul(SHARE_SCALE)
+                .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
+            if minted <= DEAD_SHARES {
+                panic_with_error!(env, Error::DepositTooSmall);
+            }
+            if total_deposited == 0 {
+                return (minted - DEAD_SHARES, DEAD_SHARES);
+            }
+            // Pool already holds capital with 0 shares: create virtual dead
+            // shares proportional to existing deposits so the depositor only
+            // claims their newly contributed share of the pool.
+            let prior_dead = total_deposited
+                .checked_mul(SHARE_SCALE)
+                .and_then(|v| v.checked_add(DEAD_SHARES))
+                .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
+            return (minted - DEAD_SHARES, prior_dead);
+        }
+
+        if total_deposited == 0 {
+            if total_shares <= DEAD_SHARES {
+                let minted = amount
+                    .checked_mul(SHARE_SCALE)
+                    .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
+                if minted <= DEAD_SHARES {
+                    panic_with_error!(env, Error::DepositTooSmall);
+                }
+                return (minted - DEAD_SHARES, DEAD_SHARES - total_shares);
+            }
+            panic_with_error!(env, Error::PoolDrained);
+        }
+
+        let new_shares = amount
+            .checked_mul(total_shares)
+            .and_then(|v| v.checked_div(total_deposited))
+            .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
+        (new_shares, 0)
+    }
+
     /// Settlement body shared by `withdraw` and `claim_exit`.
     ///
     /// Takes no authorization of its own: the caller has already established
@@ -753,6 +785,9 @@ impl RiskPool {
             .instance()
             .get(&StorageKey::TotalShares)
             .unwrap_or(0);
+        if total_shares == 0 {
+            panic_with_error!(&env, Error::NoShares);
+        }
         let total_locked: i128 = env
             .storage()
             .instance()

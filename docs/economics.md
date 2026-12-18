@@ -46,7 +46,7 @@ let required_premium = numerator
 - **Discrepancy**:
   Because $\frac{365}{30} \approx 12.167$, this created an approximate $12\times$ discrepancy where the backend quoted ~12 times higher premiums than the smart contract enforced for the same duration.
 - **Protocol Standard**:
-The PolicyEngine's 365-day annualized formula is the authoritative protocol standard. All off-chain backend quoting engines, APIs, and client-side calculators must use the same formula and ceiling integer division. This conformance vector is intended to be shared by contract, backend, and client tests:
+The PolicyEngine's 365-day annualized formula is the authoritative protocol standard. All off-chain backend quoting engines, APIs, and client-side calculators must use the same formula and ceiling integer division. The machine-readable conformance vector file at [`docs/premium-vectors.json`](premium-vectors.json) is shared by both contract and backend test suites (#997):
 
 | Coverage (stroops) | Rate (bps) | Duration (days) | Premium (stroops) |
 | ---: | ---: | ---: | ---: |
