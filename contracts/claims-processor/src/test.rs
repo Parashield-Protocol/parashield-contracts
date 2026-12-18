@@ -193,11 +193,12 @@ fn test_expired_policy_no_payout() {
     let buyer  = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
 
-    // Advance time past 30-day policy duration (2,592,000 seconds)
-    w.env.ledger().with_mut(|l| l.timestamp += 31 * 86_400);
+    // Advance time past policy duration AND claim_deadline window (#1004).
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let deadline = cp.get_claim_deadline();
+    w.env.ledger().with_mut(|l| l.timestamp += 31 * 86_400 + deadline);
 
-    let result = ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .auto_process(&w.keeper, &pol_id, &None);
+    let result = cp.auto_process(&w.keeper, &pol_id, &None);
 
     assert_eq!(result, ClaimResult::Expired);
     let policy = PolicyEngineClient::new(&w.env, &w.policy_id).get_policy(&pol_id);
@@ -221,11 +222,12 @@ fn test_expired_policy_releases_pool_capital() {
     let locked_while_active = pool.get_stats().total_locked;
     assert_eq!(locked_while_active, COVERAGE, "coverage should be locked while active");
 
-    // Advance past the 30-day policy duration.
-    w.env.ledger().with_mut(|l| l.timestamp += 31 * 86_400);
+    // Advance past the 30-day policy duration AND claim_deadline window (#1004).
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let deadline = cp.get_claim_deadline();
+    w.env.ledger().with_mut(|l| l.timestamp += 31 * 86_400 + deadline);
 
-    let result = ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .auto_process(&w.keeper, &pol_id, &None);
+    let result = cp.auto_process(&w.keeper, &pol_id, &None);
     assert_eq!(result, ClaimResult::Expired);
 
     // The lock is gone without any separate backend call.
@@ -2014,6 +2016,63 @@ fn file_claim_after_deadline_cutoff_rejected_with_claim_deadline_passed() {
     w.env.ledger().set_timestamp(policy.end_time + deadline + 1);
 
     cp.submit_claim(&buyer, &pol_id);
+}
+
+#[test]
+fn auto_process_blocked_from_expiring_during_claim_deadline_window() {
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
+    let pol_id = buy_crop_policy(&w, &buyer, pid);
+
+    let pe = PolicyEngineClient::new(&w.env, &w.policy_id);
+    let policy = pe.get_policy(&pol_id);
+
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let deadline = cp.get_claim_deadline();
+
+    // Advance past end_time right up to the claim deadline boundary: auto_process
+    // must NOT expire the policy while late claims are still allowed (#1004).
+    w.env.ledger().set_timestamp(policy.end_time + deadline);
+    submit_rainfall(&w, 10_000_000);
+
+    let res = cp.auto_process(&w.keeper, &pol_id, &None);
+    assert_eq!(res, ClaimResult::Paid);
+    assert_eq!(
+        pe.get_policy(&pol_id).status,
+        parashield_policy_engine::PolicyStatus::Claimed
+    );
+}
+
+#[test]
+fn auto_process_expires_policy_after_claim_deadline_window() {
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
+    let pol_id = buy_crop_policy(&w, &buyer, pid);
+
+    let pe = PolicyEngineClient::new(&w.env, &w.policy_id);
+    let policy = pe.get_policy(&pol_id);
+
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let deadline = cp.get_claim_deadline();
+
+    // At cutoff (non-triggering oracle): policy remains Active (not yet Expired).
+    w.env.ledger().set_timestamp(policy.end_time + deadline);
+    submit_rainfall(&w, 80_000_000);
+    assert_eq!(cp.auto_process(&w.keeper, &pol_id, &None), ClaimResult::Rejected);
+    assert_eq!(
+        pe.get_policy(&pol_id).status,
+        parashield_policy_engine::PolicyStatus::Active
+    );
+
+    // Past cutoff (+ 1 day past auto-process cooldown): policy expires cleanly.
+    w.env.ledger().set_timestamp(policy.end_time + deadline + 86_400);
+    assert_eq!(cp.auto_process(&w.keeper, &pol_id, &None), ClaimResult::Expired);
+    assert_eq!(
+        pe.get_policy(&pol_id).status,
+        parashield_policy_engine::PolicyStatus::Expired
+    );
 }
 
 // ── Auto-process cooldown & idempotency ordering tests (#832) ────────────────

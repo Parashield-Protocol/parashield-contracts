@@ -476,9 +476,12 @@ impl PolicyEngine {
     /// `params.premium_rate_bps` must be 1-5000 (i.e. 0.01% to 50%); `params.coverage_amount` must be positive.
     ///
     /// Coverage must describe a real, buyable range: `0 < coverage_min <
-    /// coverage_max` (issue #567). An inverted or zero-width range would
-    /// publish a product that `buy_policy` can never accept a policy for,
-    /// and a non-positive min would sell free cover.
+    /// coverage_max` (issue #567, #1003). Equal bounds (`coverage_min ==
+    /// coverage_max`, i.e. a zero-width range) and inverted ranges are
+    /// intentionally rejected with `Error::InvalidCoverageRange` so every
+    /// product spans a strictly positive interval; fixed-amount products must set
+    /// `coverage_max` strictly above `coverage_min`, and `coverage_min <= 0` is
+    /// rejected to prevent free cover.
     pub fn create_product(env: Env, admin: Address, params: CreateProductParams) -> u128 {
         Self::require_admin(&env, &admin);
 
@@ -565,9 +568,11 @@ impl PolicyEngine {
         {
             panic_with_error!(&env, Error::InvalidTriggerThreshold);
         }
-        // Coverage bounds must form a valid, positive range: 0 < min < max (issue #736, #567).
-        // Rejects free coverage (min <= 0) and inverted or zero-width ranges (coverage_max < coverage_min).
-        if params.coverage_min <= 0 || params.coverage_max < params.coverage_min || params.coverage_min >= params.coverage_max {
+        // Coverage bounds must form a valid, strictly positive interval:
+        // `0 < coverage_min < coverage_max` (issues #736, #567, #1003).
+        // Intentionally rejects zero-width (`coverage_min == coverage_max`),
+        // inverted (`coverage_max < coverage_min`), and non-positive (`<= 0`) ranges.
+        if params.coverage_min <= 0 || params.coverage_min >= params.coverage_max {
             panic_with_error!(&env, Error::InvalidCoverageRange);
         }
         // Coverage ceiling must be reasonable (issue #616). An unbounded
@@ -823,6 +828,48 @@ impl PolicyEngine {
 
     // ── Policy Lifecycle ──────────────────────────────────────────────────────
 
+    /// Compute a policy premium using the canonical 365-day annualized ceiling formula.
+    ///
+    /// `ceil((coverage_amount * premium_rate_bps * duration_days) / (365 * 10_000))`
+    pub fn calculate_premium(
+        env: Env,
+        coverage_amount: i128,
+        premium_rate_bps: u32,
+        duration_days: u32,
+    ) -> i128 {
+        Self::compute_premium(&env, coverage_amount, premium_rate_bps, duration_days)
+    }
+
+    fn compute_premium(
+        env: &Env,
+        coverage_amount: i128,
+        premium_rate_bps: u32,
+        duration_days: u32,
+    ) -> i128 {
+        if coverage_amount <= 0 {
+            panic_with_error!(env, Error::CoverageOutOfRange);
+        }
+        if duration_days == 0 {
+            panic_with_error!(env, Error::InvalidDurationRange);
+        }
+        if premium_rate_bps == 0 || premium_rate_bps > 5_000 {
+            panic_with_error!(env, Error::InvalidPremiumRate);
+        }
+        let numerator = coverage_amount
+            .checked_mul(premium_rate_bps as i128)
+            .and_then(|v| v.checked_mul(duration_days as i128))
+            .unwrap_or_else(|| panic_with_error!(env, Error::CoverageOutOfRange));
+        let divisor: i128 = 365 * 10_000;
+        let required_premium = numerator
+            .checked_add(divisor - 1)
+            .and_then(|v| v.checked_div(divisor))
+            .unwrap_or_else(|| panic_with_error!(env, Error::CoverageOutOfRange));
+        if required_premium <= 0 {
+            panic_with_error!(env, Error::ZeroPremiumRate);
+        }
+        required_premium
+    }
+
     /// Buy an insurance policy.
     ///
     /// The buyer must have approved this contract to spend `premium` USDC
@@ -1017,29 +1064,13 @@ impl PolicyEngine {
             panic_with_error!(env, Error::CoverageOutOfRange);
         }
 
-        // SECURITY FIX (issue #741): Validate product premium rate is within valid configured bounds (1..=5_000 bps)
-        if product.premium_rate_bps == 0 || product.premium_rate_bps > 5_000 {
-            panic_with_error!(env, Error::InvalidPremiumRate);
-        }
-        
-        // SECURITY FIX: Calculate the required premium based on product parameters.
-        // Ceiling division implements the canonical 365-day annualized formula
-        // and ensures the pool never undercollects by up to 1 stroop per policy.
-        let numerator = coverage_amount
-            .checked_mul(product.premium_rate_bps as i128)
-            .and_then(|v| v.checked_mul(duration_days as i128))
-            .unwrap_or_else(|| panic_with_error!(env, Error::CoverageOutOfRange));
-        let divisor: i128 = 365 * 10_000;
-        // Ceiling integer division: (n + d - 1) / d
-        let required_premium = numerator
-            .checked_add(divisor - 1)
-            .and_then(|v| v.checked_div(divisor))
-            .unwrap_or_else(|| panic_with_error!(env, Error::CoverageOutOfRange));
-
-        // SECURITY FIX (issue #719): Reject zero or negative premium amounts to prevent free coverage
-        if required_premium <= 0 {
-            panic_with_error!(env, Error::ZeroPremiumRate);
-        }
+        // SECURITY FIX: Calculate the required premium using the canonical 365-day annualized ceiling formula.
+        let required_premium = Self::compute_premium(
+            env,
+            coverage_amount,
+            product.premium_rate_bps,
+            duration_days,
+        );
         
         // SECURITY FIX: reject payment if token does not match the product's expected token
         if payment_token != &product.expected_token {
@@ -2446,3 +2477,5 @@ mod test_advanced;
 mod test_admin_transfer;
 #[cfg(test)]
 mod test_create_products_json;
+#[cfg(test)]
+mod test_premium_vectors;

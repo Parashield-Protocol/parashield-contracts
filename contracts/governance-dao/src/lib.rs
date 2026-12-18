@@ -170,6 +170,12 @@ enum StorageKey {
     ActiveProposalHash(BytesN<32>),
     /// Immutable content hash captured at proposal creation, keyed by id.
     ProposalContentHash(u64),
+    /// Historical balance checkpoints recorded per holder (`Vec<WeightCheckpoint>`).
+    CheckpointHistory(Address),
+    /// Balance snapshot captured at proposal creation (`(proposal_id, holder) -> i128`).
+    ProposalSnapshot(u64, Address),
+    /// When true, voters without a checkpoint/snapshot at or before proposal start have zero weight.
+    SnapshotRequired,
 }
 
 
@@ -428,6 +434,9 @@ impl GovernanceDao {
         let proposal_key = StorageKey::Proposal(proposal_id);
         env.storage().persistent().set(&proposal_key, &proposal);
         env.storage().persistent().set(&StorageKey::ProposalContentHash(proposal_id), &content_hash);
+        // Freeze proposer's post-deposit balance at proposal creation (#1002).
+        let snap_key = StorageKey::ProposalSnapshot(proposal_id, proposer.clone());
+        env.storage().persistent().set(&snap_key, &(weight - deposit));
         Self::extend_proposal_ttl(&env, &proposal, config.proposal_timelock);
         env.storage()
             .instance()
@@ -571,6 +580,9 @@ impl GovernanceDao {
         let proposal_key = StorageKey::Proposal(proposal_id);
         env.storage().persistent().set(&proposal_key, &proposal);
         env.storage().persistent().set(&StorageKey::ProposalContentHash(proposal_id), &upgrade_content_hash);
+        // Freeze proposer's post-deposit balance at proposal creation (#1002).
+        let snap_key = StorageKey::ProposalSnapshot(proposal_id, proposer.clone());
+        env.storage().persistent().set(&snap_key, &(weight - deposit));
         Self::extend_proposal_ttl(&env, &proposal, config.proposal_timelock);
         env.storage().instance().set(
             &StorageKey::NextProposalId,
@@ -875,8 +887,10 @@ impl GovernanceDao {
             panic_with_error!(&env, Error::WeightAlreadyCounted);
         }
 
-        // 1. Capture voting balance weight - strictly positive weight required (issue #739)
-        let own_weight = gov_token.balance(&voter);
+        // 1. Capture voting balance weight at proposal start (snapshot/checkpoint),
+        // strictly positive weight required (issues #739, #1002).
+        let live_own_weight = gov_token.balance(&voter);
+        let own_weight = Self::resolve_snapshot_balance(&env, &proposal, &voter, live_own_weight);
         if own_weight <= 0 {
             panic_with_error!(&env, Error::ZeroVoteWeight);
         }
@@ -891,7 +905,8 @@ impl GovernanceDao {
 
         // 2. Add any weight delegated to this voter, recording each delegator
         //    so they cannot also vote this proposal themselves.
-        let delegated_weight = Self::collect_delegated_weight(&env, &voter, proposal_id, &gov_token);
+        let delegated_weight =
+            Self::collect_delegated_weight(&env, &voter, &proposal, &gov_token);
         let weight = own_tally_weight.saturating_add(delegated_weight);
         if weight <= 0 {
             panic_with_error!(&env, Error::ZeroVoteWeight);
@@ -1019,28 +1034,42 @@ impl GovernanceDao {
             proposals.push_back(proposal);
         }
 
-        // Pass 2 — lock the voter's own tokens once, then tally each proposal.
+        // Pass 2 — resolve each proposal's snapshot weight at proposal start,
+        // lock the voter's tokens once for the maximum required lock, then tally.
         let gov_token = token::Client::new(&env, &config.gov_token);
-        let own_weight = gov_token.balance(&voter);
-        if own_weight <= 0 {
-            panic_with_error!(&env, Error::ZeroVoteWeight);
+        let live_own_weight = gov_token.balance(&voter);
+        let mut locked_per_proposal: Vec<i128> = Vec::new(&env);
+        let mut max_locked_own: i128 = 0;
+
+        for i in 0..proposals.len() {
+            let proposal = proposals.get_unchecked(i);
+            let own_weight = Self::resolve_snapshot_balance(&env, &proposal, &voter, live_own_weight);
+            if own_weight <= 0 {
+                panic_with_error!(&env, Error::ZeroVoteWeight);
+            }
+            let capped_own_weight = if config.vote_weight_cap > 0 {
+                core::cmp::min(own_weight, config.vote_weight_cap)
+            } else {
+                own_weight
+            };
+            if capped_own_weight > max_locked_own {
+                max_locked_own = capped_own_weight;
+            }
+            locked_per_proposal.push_back(capped_own_weight);
         }
 
-        // Apply vote weight cap to prevent whale dominance (issue #431).
-        let capped_own_weight = if config.vote_weight_cap > 0 {
-            core::cmp::min(own_weight, config.vote_weight_cap)
-        } else {
-            own_weight
-        };
-        let own_tally_weight = Self::time_weighted(&env, &voter, capped_own_weight);
-        gov_token.transfer(&voter, &env.current_contract_address(), &capped_own_weight);
+        if max_locked_own > 0 {
+            gov_token.transfer(&voter, &env.current_contract_address(), &max_locked_own);
+        }
 
         for i in 0..proposal_ids.len() {
             let proposal_id = proposal_ids.get_unchecked(i);
             let mut proposal = proposals.get_unchecked(i);
+            let capped_own_weight = locked_per_proposal.get_unchecked(i);
+            let own_tally_weight = Self::time_weighted(&env, &voter, capped_own_weight);
 
             let delegated_weight =
-                Self::collect_delegated_weight(&env, &voter, proposal_id, &gov_token);
+                Self::collect_delegated_weight(&env, &voter, &proposal, &gov_token);
             let weight = own_tally_weight.saturating_add(delegated_weight);
             if weight <= 0 {
                 panic_with_error!(&env, Error::ZeroVoteWeight);
@@ -1065,7 +1094,7 @@ impl GovernanceDao {
             // The tokens were locked once for the whole batch. Attribute the
             // real lock to the first proposal only; `withdraw_tokens` treats the
             // rest as sharing that lock and no-ops for them.
-            let lock_amount = if i == 0 { capped_own_weight } else { 0 };
+            let lock_amount = if i == 0 { max_locked_own } else { 0 };
             env.storage()
                 .persistent()
                 .set(&StorageKey::LockedBalance(proposal_id, voter.clone()), &lock_amount);
@@ -1488,55 +1517,31 @@ impl GovernanceDao {
         // This is a defense-in-depth check to prevent targeting invalid contracts
         Self::validate_stellar_address(&env, &proposal.target);
 
-        // A target may return u32 basis points (0..=10,000) to report
-        // proportional completion. Existing unit/non-u32 returns remain
-        // compatible and count as full execution.
-        let result: Val = env.invoke_contract(&proposal.target, &proposal.function, proposal.args.clone());
-        let execution_bps = match u32::try_from_val(&env, &result) {
-            Ok(bps) if bps <= 10_000 => bps,
-            Ok(_) => panic_with_error!(&env, Error::InvalidInput),
-            Err(_) => 10_000,
-        };
-        let refund_amount = (proposal.deposit / 10_000) * execution_bps as i128
-            + ((proposal.deposit % 10_000) * execution_bps as i128) / 10_000;
-        if refund_amount > 0 {
-            let config: DaoConfig = env.storage().instance().get(&StorageKey::Config).unwrap();
-            token::Client::new(&env, &config.gov_token).transfer(
-                &env.current_contract_address(),
-                &proposal.proposer,
-                &refund_amount,
-            );
-        }
-        env.events().publish(
-            (Symbol::new(&env, "proposal_deposit_refunded"),),
-            ProposalDepositRefunded {
-                proposal_id,
-                proposer: proposal.proposer.clone(),
-                deposit: proposal.deposit,
-                execution_bps,
-                refund_amount,
-                retained_amount: proposal.deposit - refund_amount,
-            },
-        );
-
+        // Checks-Effects-Interactions (#1001): persist terminal Executed state and
+        // audit record BEFORE invoking the target contract or transferring refund
+        // tokens, so re-entrant calls cannot execute a passed proposal twice.
+        // If any downstream call traps, Soroban rolls back the transaction atomically.
         let executed_at = env.ledger().timestamp();
+        let config: DaoConfig = env.storage().instance().get(&StorageKey::Config).unwrap();
+        let timelock = config.proposal_timelock;
+        let target = proposal.target.clone();
+        let function = proposal.function.clone();
+        let args = proposal.args.clone();
+        let proposer = proposal.proposer.clone();
+        let deposit = proposal.deposit;
+
         proposal.status = ProposalStatus::Executed;
         proposal.executed_at = executed_at;
         env.storage()
             .persistent()
             .set(&StorageKey::Proposal(proposal_id), &proposal);
-        let timelock = env
-            .storage()
-            .instance()
-            .get::<_, DaoConfig>(&StorageKey::Config)
-            .map(|c| c.proposal_timelock)
-            .unwrap_or(0);
         Self::extend_proposal_ttl(&env, &proposal, timelock);
+
         let audit = ExecutionAuditRecord {
             proposal_id,
-            executor: proposal.proposer.clone(),
-            target: proposal.target.clone(),
-            function: proposal.function.clone(),
+            executor: proposer.clone(),
+            target: target.clone(),
+            function: function.clone(),
             executed_at,
             votes_for: proposal.votes_for,
             votes_against: proposal.votes_against,
@@ -1545,13 +1550,43 @@ impl GovernanceDao {
         env.storage().persistent().set(&audit_key, &audit);
         env.storage().persistent().extend_ttl(&audit_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
+        // A target may return u32 basis points (0..=10,000) to report
+        // proportional completion. Existing unit/non-u32 returns remain
+        // compatible and count as full execution.
+        let result: Val = env.invoke_contract(&target, &function, args);
+        let execution_bps = match u32::try_from_val(&env, &result) {
+            Ok(bps) if bps <= 10_000 => bps,
+            Ok(_) => panic_with_error!(&env, Error::InvalidInput),
+            Err(_) => 10_000,
+        };
+        let refund_amount = (deposit / 10_000) * execution_bps as i128
+            + ((deposit % 10_000) * execution_bps as i128) / 10_000;
+        if refund_amount > 0 {
+            token::Client::new(&env, &config.gov_token).transfer(
+                &env.current_contract_address(),
+                &proposer,
+                &refund_amount,
+            );
+        }
+        env.events().publish(
+            (Symbol::new(&env, "proposal_deposit_refunded"),),
+            ProposalDepositRefunded {
+                proposal_id,
+                proposer: proposer.clone(),
+                deposit,
+                execution_bps,
+                refund_amount,
+                retained_amount: deposit - refund_amount,
+            },
+        );
+
         env.events().publish(
             (Symbol::new(&env, "proposal_executed"),),
             ProposalExecuted {
                 proposal_id,
-                executor: proposal.proposer,
-                target: proposal.target,
-                function: proposal.function,
+                executor: proposer,
+                target,
+                function,
                 executed_at,
             },
         );
@@ -1865,13 +1900,42 @@ impl GovernanceDao {
             .get(&StorageKey::Config)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
         let balance = token::Client::new(&env, &config.gov_token).balance(&holder);
-        let key = StorageKey::WeightCheckpoint(holder);
+        let key = StorageKey::WeightCheckpoint(holder.clone());
         let now = env.ledger().timestamp();
         let cp = match env.storage().persistent().get::<_, WeightCheckpoint>(&key) {
             Some(prev) if balance <= prev.amount => WeightCheckpoint { amount: balance, since: prev.since },
             _ => WeightCheckpoint { amount: balance, since: now },
         };
         env.storage().persistent().set(&key, &cp);
+
+        // Append/update immutable historical checkpoint for proposal-start snapshots (#1002).
+        Self::record_balance_checkpoint(&env, &holder, balance, now);
+    }
+
+    /// Require prior balance checkpoints/snapshots on every vote (#1002).
+    pub fn set_snapshot_required(env: Env, admin: Address, required: bool) {
+        Self::require_admin(&env, &admin);
+        env.storage().instance().set(&StorageKey::SnapshotRequired, &required);
+    }
+
+    /// Return whether strict snapshot voting is enabled (#1002).
+    pub fn is_snapshot_required(env: Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&StorageKey::SnapshotRequired)
+            .unwrap_or(false)
+    }
+
+    /// Return `voter`'s snapshotted balance resolved for `proposal_id` (#1002).
+    pub fn get_voting_power_at(env: Env, proposal_id: u64, voter: Address) -> i128 {
+        let proposal: Proposal = env
+            .storage()
+            .persistent()
+            .get(&StorageKey::Proposal(proposal_id))
+            .unwrap_or_else(|| panic_with_error!(&env, Error::ProposalNotFound));
+        let config: DaoConfig = env.storage().instance().get(&StorageKey::Config).unwrap();
+        let live_balance = token::Client::new(&env, &config.gov_token).balance(&voter);
+        Self::resolve_snapshot_balance(&env, &proposal, &voter, live_balance)
     }
 
     /// The current adaptive-quorum settings.
@@ -2815,17 +2879,15 @@ impl GovernanceDao {
         }
     }
 
-    /// Sum the live balances delegated to `voter` and mark each delegator as
-    /// counted for this proposal.
-    ///
-    /// Balances are read now rather than at delegation time, so weight follows
-    /// the tokens: a delegator who has sold since delegating lends nothing.
+    /// Sum the balances delegated to `voter` at `proposal.created_at` and mark
+    /// each delegator as counted for this proposal (#1002).
     fn collect_delegated_weight(
         env: &Env,
         voter: &Address,
-        proposal_id: u64,
+        proposal: &Proposal,
         gov_token: &token::Client,
     ) -> i128 {
+        let proposal_id = proposal.id;
         let delegators: Vec<Address> = env
             .storage()
             .persistent()
@@ -2842,7 +2904,8 @@ impl GovernanceDao {
         let mut total: i128 = 0;
         for i in 0..delegators.len() {
             let delegator = delegators.get_unchecked(i);
-            let balance = gov_token.balance(&delegator);
+            let live_balance = gov_token.balance(&delegator);
+            let balance = Self::resolve_snapshot_balance(env, proposal, &delegator, live_balance);
             if balance <= 0 {
                 continue;
             }
@@ -3084,6 +3147,82 @@ impl GovernanceDao {
             env.storage()
                 .persistent()
                 .extend_ttl(&hash_key, threshold, extend_to);
+        }
+    }
+
+    fn record_balance_checkpoint(env: &Env, holder: &Address, amount: i128, now: u64) {
+        const MAX_CHECKPOINT_HISTORY: u32 = 64;
+        let key = StorageKey::CheckpointHistory(holder.clone());
+        let mut history: Vec<WeightCheckpoint> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(env));
+        let len = history.len();
+        if len > 0 && history.get_unchecked(len - 1).since == now {
+            history.set(len - 1, WeightCheckpoint { amount, since: now });
+        } else {
+            if len >= MAX_CHECKPOINT_HISTORY {
+                history.remove(0);
+            }
+            history.push_back(WeightCheckpoint { amount, since: now });
+        }
+        env.storage().persistent().set(&key, &history);
+    }
+
+    /// Resolve a holder's voting balance at `proposal.created_at` (#1002).
+    fn resolve_snapshot_balance(
+        env: &Env,
+        proposal: &Proposal,
+        holder: &Address,
+        live_balance: i128,
+    ) -> i128 {
+        if let Some(snap) = env
+            .storage()
+            .persistent()
+            .get::<_, i128>(&StorageKey::ProposalSnapshot(proposal.id, holder.clone()))
+        {
+            return core::cmp::min(snap, live_balance);
+        }
+
+        let snapshot_required: bool = env
+            .storage()
+            .instance()
+            .get(&StorageKey::SnapshotRequired)
+            .unwrap_or(false);
+        let time_weight = Self::time_weight_config(env);
+
+        let history: Vec<WeightCheckpoint> = env
+            .storage()
+            .persistent()
+            .get(&StorageKey::CheckpointHistory(holder.clone()))
+            .unwrap_or_else(|| Vec::new(env));
+
+        if !history.is_empty() {
+            let mut best: Option<WeightCheckpoint> = None;
+            for i in (0..history.len()).rev() {
+                let cp = history.get_unchecked(i);
+                if cp.since <= proposal.created_at {
+                    best = Some(cp);
+                    break;
+                }
+            }
+            return match best {
+                Some(cp) => {
+                    if snapshot_required || !time_weight.enabled {
+                        core::cmp::min(cp.amount, live_balance)
+                    } else {
+                        live_balance
+                    }
+                }
+                None => 0,
+            };
+        }
+
+        if snapshot_required {
+            0
+        } else {
+            live_balance
         }
     }
 

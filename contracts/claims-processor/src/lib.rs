@@ -1126,8 +1126,11 @@ impl ClaimsProcessor {
             parashield_policy_engine::PolicyStatus::Active     => {}
         }
 
-        // Check if policy has expired with no trigger
-        if now >= policy.end_time {
+        // Block premature expiry until the post-expiry claim submission window
+        // has closed (`now > end_time + claim_deadline`), eliminating the race
+        // with late claims filed inside `[end_time, end_time + claim_deadline]` (#1004).
+        let expiry_cutoff = policy.end_time.saturating_add(Self::claim_deadline(env));
+        if policy.end_time > 0 && now > expiry_cutoff {
             let risk_pool: Address = env.storage().instance()
                 .get(&StorageKey::RiskPool)
                 .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
