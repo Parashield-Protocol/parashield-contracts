@@ -271,15 +271,14 @@ fn test_buy_policy_transfers_premium() {
     let buyer_before = TokenClient::new(&env, &usdc).balance(&buyer);
 
     let duration_days = 30u32;
-    let expected_premium = COVERAGE
+    let numerator = COVERAGE
         .checked_mul(500i128) // premium_rate_bps = 500
         .expect("overflow")
         .checked_mul(duration_days as i128)
-        .expect("overflow")
-        .checked_div(365)
-        .expect("div by zero")
-        .checked_div(10_000)
-        .expect("div by zero");
+        .expect("overflow");
+    let divisor = 365i128 * 10_000;
+    let expected_premium = (numerator + divisor - 1) / divisor;
+    assert_eq!(expected_premium, 4_109_590);
     client.buy_policy(
         &buyer,
         &pid,
@@ -1202,6 +1201,62 @@ fn test_upgrade_to_lower_version_panics() {
     let client = PolicyEngineClient::new(&env, &contract_id);
     // Try to upgrade to version 0 (lower than current 1)
     client.upgrade(&admin, &BytesN::from_array(&env, &[0u8; 32]), &0);
+}
+
+#[test]
+fn test_guardian_upgrade_requires_unique_approvals_and_can_be_cancelled() {
+    let (env, admin, _oracle, _usdc, contract_id) = setup();
+    let client = PolicyEngineClient::new(&env, &contract_id);
+    let guardian_one = Address::generate(&env);
+    let guardian_two = Address::generate(&env);
+    let guardians = soroban_sdk::vec![&env, guardian_one.clone(), guardian_two];
+    client.set_guardians(&admin, &guardians, &2);
+
+    assert_eq!(client.get_guardian_threshold(), 2);
+    let wasm_hash = BytesN::from_array(&env, &[7u8; 32]);
+    client.upgrade(&admin, &wasm_hash, &2);
+    assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 0);
+
+    client.approve_upgrade(&guardian_one, &wasm_hash);
+    assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 1);
+    assert!(client.try_approve_upgrade(&guardian_one, &wasm_hash).is_err());
+
+    client.cancel_pending_upgrade(&admin);
+    assert!(client.get_pending_upgrade().is_none());
+}
+
+#[test]
+fn test_v3_to_v4_migration_preserves_products_and_backfills_normalized_names() {
+    let (env, admin, _oracle, _usdc, contract_id) = setup();
+    let client = PolicyEngineClient::new(&env, &contract_id);
+    let product_id = create_crop_product(&env, &client, &admin);
+    let original = client.get_product(&product_id);
+
+    let normalized_key = StorageKey::NormalizedProductName(
+        PolicyEngine::normalize_product_name(&env, &original.name),
+    );
+    env.storage().persistent().remove(&normalized_key);
+    env.storage().instance().set(&StorageKey::Version, &3u32);
+    PolicyEngine::run_migrations(&env, 3, 4);
+    env.storage().instance().set(&StorageKey::Version, &4u32);
+
+    assert_eq!(client.get_product(&product_id), original);
+    let mut lookalike = CreateProductParams {
+        name: soroban_sdk::String::from_str(&env, "CROP_KISM"),
+        category: symbol_short!("crop"),
+        oracle_key: symbol_short!("nextkey"),
+        expected_token: _usdc,
+        trigger_type: TriggerType::Threshold,
+        oracle_data_type: symbol_short!("weather"),
+        trigger_threshold: 50_000_000,
+        trigger_comparison: TriggerComparison::LessThan,
+        coverage_min: 100_000_000,
+        coverage_max: 10_000_000_000,
+        premium_rate_bps: 500,
+        max_duration_days: 365,
+    };
+    lookalike.name = soroban_sdk::String::from_str(&env, "CROP_KISM");
+    assert!(client.try_create_product(&admin, &lookalike).is_err());
 }
 
 #[test]

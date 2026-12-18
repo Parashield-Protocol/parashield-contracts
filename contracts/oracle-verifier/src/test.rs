@@ -24,6 +24,27 @@ fn setup() -> (Env, Address, Address) {
     (env, admin, contract_id)
 }
 
+#[test]
+fn guardian_upgrade_requires_unique_approvals_and_can_be_cancelled() {
+    let (env, admin, contract_id) = setup();
+    let client = OracleVerifierClient::new(&env, &contract_id);
+    let guardian_one = Address::generate(&env);
+    let guardian_two = Address::generate(&env);
+    let guardians = soroban_sdk::vec![&env, guardian_one.clone(), guardian_two];
+    client.set_guardians(&admin, &guardians, &2);
+
+    let wasm_hash = soroban_sdk::BytesN::from_array(&env, &[7u8; 32]);
+    client.upgrade(&admin, &wasm_hash);
+    assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 0);
+
+    client.approve_upgrade(&guardian_one, &wasm_hash);
+    assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 1);
+    assert!(client.try_approve_upgrade(&guardian_one, &wasm_hash).is_err());
+
+    client.cancel_pending_upgrade(&admin);
+    assert!(client.get_pending_upgrade().is_none());
+}
+
 fn weather() -> soroban_sdk::Symbol {
     symbol_short!("weather")
 }

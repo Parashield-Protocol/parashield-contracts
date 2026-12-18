@@ -27,6 +27,26 @@ fn weather() -> Symbol {
 
 struct TestEnv {
     env: Env,
+fn guardian_upgrade_requires_unique_approvals_and_can_be_cancelled() {
+    let world = deploy();
+    let client = ClaimsProcessorClient::new(&world.env, &world.claims_id);
+    let guardian_one = Address::generate(&world.env);
+    let guardian_two = Address::generate(&world.env);
+    let guardians = soroban_sdk::vec![&world.env, guardian_one.clone(), guardian_two];
+    client.set_guardians(&world.admin, &guardians, &2);
+
+    let wasm_hash = soroban_sdk::BytesN::from_array(&world.env, &[7u8; 32]);
+    client.upgrade(&world.admin, &wasm_hash, &2);
+    assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 0);
+
+    client.approve_upgrade(&guardian_one, &wasm_hash);
+    assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 1);
+    assert!(client.try_approve_upgrade(&guardian_one, &wasm_hash).is_err());
+
+    client.cancel_pending_upgrade(&world.admin);
+    assert!(client.get_pending_upgrade().is_none());
+}
+
     oracle: Address,
     policy: Address,
     claims: Address,

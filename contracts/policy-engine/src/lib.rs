@@ -20,10 +20,13 @@
 #![deny(clippy::panic)]
 #![no_std]
 
+extern crate alloc;
+
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, token, Address,
     BytesN, Env, IntoVal, String, Symbol, SymbolStr, TryFromVal, Vec,
 };
+use unicode_normalization::UnicodeNormalization;
 
 pub mod types;
 pub use types::*;
@@ -33,7 +36,7 @@ pub use types::*;
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
 use parashield_common::{TTL_THRESHOLD, TTL_EXTEND_TO, ADMIN_TRANSFER_TIMELOCK, ZERO_ADDRESS};
 const DEFAULT_MAX_PRODUCTS_PER_POOL: u32 = 100;
-const CURRENT_STORAGE_VERSION: u32 = 3;
+const CURRENT_STORAGE_VERSION: u32 = 4;
 const MAX_BATCH_BUY: u32 = 20;
 const DEFAULT_EXPIRY_WARNING_WINDOW: u64 = 7 * 24 * 60 * 60;
 const MAX_EXPIRY_SCAN: u32 = 50;
@@ -86,6 +89,8 @@ enum StorageKey {
     ExpiryWarned(u128),
     /// Maps product name -> product_id, so names stay unique (issue #514, #804).
     ProductName(String),
+    /// Maps lowercase NFKC product name -> product_id (issue #850).
+    NormalizedProductName(String),
     /// Ledger timestamp (u64) of a buyer's last purchase on an oracle key,
     /// used to enforce `PURCHASE_COOLING_OFF_SECONDS` (issue #671).
     LastPurchase((Address, Symbol)),
@@ -93,6 +98,9 @@ enum StorageKey {
     OracleGuardian,
     /// Proposed oracle rotation waiting for approval and its timelock.
     PendingOracleChange,
+    Guardians,
+    GuardianThreshold,
+    PendingUpgrade,
     /// Maps category Symbol -> bool (whether registered)
     RegisteredCategory(Symbol),
     /// Vec<Symbol> of all registered categories
@@ -585,15 +593,14 @@ impl PolicyEngine {
             panic_with_error!(&env, Error::DuplicateProductKey);
         }
 
-        // Product names must be unique so users can tell products apart (#514).
-        // This uniqueness check is an exact byte comparison on `String` and
-        // performs no case-folding or Unicode normalization: "Crop" and
-        // "crop" (or two differently-normalized forms of the same visible
-        // name) are distinct names and do not collide (issue #850). Callers
-        // that want human-friendly de-duplication must normalize `name`
-        // themselves before calling `create_product`.
+        // Keep the original display name, but index its canonicalized form so
+        // case and compatibility variants cannot create lookalike products.
         let name_key = StorageKey::ProductName(params.name.clone());
-        if env.storage().persistent().has(&name_key) {
+        let normalized_name = Self::normalize_product_name(&env, &params.name);
+        let normalized_name_key = StorageKey::NormalizedProductName(normalized_name);
+        if env.storage().persistent().has(&name_key)
+            || env.storage().persistent().has(&normalized_name_key)
+        {
             panic_with_error!(&env, Error::DuplicateProductName);
         }
 
@@ -649,6 +656,14 @@ impl PolicyEngine {
         env.storage()
             .persistent()
             .extend_ttl(&name_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .set(&normalized_name_key, &soroban_sdk::vec![&env, id]);
+        env.storage().persistent().extend_ttl(
+            &normalized_name_key,
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
+        );
 
         let mut products: Vec<u128> = env
             .storage()
@@ -680,6 +695,7 @@ impl PolicyEngine {
 
     /// Admin-only: suspend sales for a product without deleting it.
     /// The product is removed from the active-products list; existing policies are unaffected.
+    /// Its category/oracle key and product name remain reserved until deprecation.
     pub fn pause_product(env: Env, admin: Address, product_id: u128) {
         Self::require_admin(&env, &admin);
         let mut product: InsuranceProduct = Self::load_product(&env, product_id);
@@ -774,6 +790,27 @@ impl PolicyEngine {
         let name_key = StorageKey::ProductName(product.name.clone());
         if env.storage().persistent().get::<_, u128>(&name_key) == Some(product_id) {
             env.storage().persistent().remove(&name_key);
+        }
+        let normalized_name = Self::normalize_product_name(&env, &product.name);
+        let normalized_name_key = StorageKey::NormalizedProductName(normalized_name);
+        if let Some(mut product_ids) = env
+            .storage()
+            .persistent()
+            .get::<_, Vec<u128>>(&normalized_name_key)
+        {
+            for i in 0..product_ids.len() {
+                if product_ids.get_unchecked(i) == product_id {
+                    product_ids.remove(i);
+                    break;
+                }
+            }
+            if product_ids.is_empty() {
+                env.storage().persistent().remove(&normalized_name_key);
+            } else {
+                env.storage()
+                    .persistent()
+                    .set(&normalized_name_key, &product_ids);
+            }
         }
 
         let key = (product.category, product.oracle_key);
@@ -984,8 +1021,8 @@ impl PolicyEngine {
         }
         
         // SECURITY FIX: Calculate the required premium based on product parameters.
-        // Ceiling division matches the backend's calculatePremium (#598) and ensures
-        // the pool never undercollects by up to 1 stroop per policy.
+        // Ceiling division implements the canonical 365-day annualized formula
+        // and ensures the pool never undercollects by up to 1 stroop per policy.
         let numerator = coverage_amount
             .checked_mul(product.premium_rate_bps as i128)
             .and_then(|v| v.checked_mul(duration_days as i128))
@@ -2158,6 +2195,26 @@ impl PolicyEngine {
         if new_version <= current_version {
             panic_with_error!(&env, Error::InvalidVersion);
         }
+        if new_version > CURRENT_STORAGE_VERSION {
+            panic_with_error!(&env, Error::InvalidVersion);
+        }
+
+        let threshold: u32 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::GuardianThreshold)
+            .unwrap_or(0);
+        if threshold > 0 {
+            env.storage().instance().set(
+                &StorageKey::PendingUpgrade,
+                &PendingUpgrade {
+                    new_wasm_hash,
+                    new_version,
+                    approvals: Vec::new(&env),
+                },
+            );
+            return;
+        }
 
         // Run migrations from current_version to new_version
         Self::run_migrations(&env, current_version, new_version);
@@ -2179,6 +2236,111 @@ impl PolicyEngine {
         );
     }
 
+    /// Configure guardian approvals required for contract upgrades.
+    pub fn set_guardians(env: Env, admin: Address, guardians: Vec<Address>, threshold: u32) {
+        Self::require_admin(&env, &admin);
+        if threshold > guardians.len() {
+            panic_with_error!(&env, Error::InvalidThreshold);
+        }
+        for (index, guardian) in guardians.iter().enumerate() {
+            for other in guardians.iter().skip(index + 1) {
+                if guardian == other {
+                    panic_with_error!(&env, Error::InvalidThreshold);
+                }
+            }
+        }
+        env.storage().instance().set(&StorageKey::Guardians, &guardians);
+        env.storage()
+            .instance()
+            .set(&StorageKey::GuardianThreshold, &threshold);
+        env.events().publish(
+            (Symbol::new(&env, "guardians_updated"),),
+            GuardiansUpdated { guardians, threshold },
+        );
+    }
+
+    pub fn get_guardians(env: Env) -> Vec<Address> {
+        env.storage()
+            .instance()
+            .get(&StorageKey::Guardians)
+            .unwrap_or_else(|| Vec::new(&env))
+    }
+
+    pub fn get_guardian_threshold(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&StorageKey::GuardianThreshold)
+            .unwrap_or(0)
+    }
+
+    pub fn get_pending_upgrade(env: Env) -> Option<PendingUpgrade> {
+        env.storage().instance().get(&StorageKey::PendingUpgrade)
+    }
+
+    pub fn approve_upgrade(env: Env, guardian: Address, new_wasm_hash: BytesN<32>) {
+        guardian.require_auth();
+        let guardians = Self::get_guardians(env.clone());
+        if !guardians.iter().any(|member| member == guardian) {
+            panic_with_error!(&env, Error::NotGuardian);
+        }
+
+        let mut pending: PendingUpgrade = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingUpgrade)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingUpgrade));
+        if pending.new_wasm_hash != new_wasm_hash {
+            panic_with_error!(&env, Error::NoPendingUpgrade);
+        }
+        if pending.approvals.iter().any(|member| member == guardian) {
+            panic_with_error!(&env, Error::AlreadyApprovedAction);
+        }
+        pending.approvals.push_back(guardian.clone());
+        let threshold = Self::get_guardian_threshold(env.clone());
+        env.events().publish(
+            (Symbol::new(&env, "upgrade_approved"),),
+            UpgradeApproved {
+                new_wasm_hash: new_wasm_hash.clone(),
+                approver: guardian,
+                approvals: pending.approvals.len(),
+                threshold,
+            },
+        );
+
+        if pending.approvals.len() >= threshold {
+            let current_version: u32 = env
+                .storage()
+                .instance()
+                .get(&StorageKey::Version)
+                .unwrap_or(1);
+            env.storage().instance().remove(&StorageKey::PendingUpgrade);
+            Self::run_migrations(&env, current_version, pending.new_version);
+            env.storage()
+                .instance()
+                .set(&StorageKey::Version, &pending.new_version);
+            env.deployer().update_current_contract_wasm(new_wasm_hash);
+            env.events().publish(
+                (Symbol::new(&env, "contract_upgraded"),),
+                ContractUpgraded {
+                    old_version: current_version,
+                    new_version: pending.new_version,
+                },
+            );
+        } else {
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingUpgrade, &pending);
+        }
+    }
+
+    pub fn cancel_pending_upgrade(env: Env, admin: Address) {
+        Self::require_admin(&env, &admin);
+        if !env.storage().instance().has(&StorageKey::PendingUpgrade) {
+            panic_with_error!(&env, Error::NoPendingUpgrade);
+        }
+        env.storage().instance().remove(&StorageKey::PendingUpgrade);
+    }
+
     /// Run storage migrations from old_version to new_version.
     /// Each migration function handles a specific version transition.
     fn run_migrations(env: &Env, old_version: u32, new_version: u32) {
@@ -2196,6 +2358,10 @@ impl PolicyEngine {
                 2 => {
                     Self::migrate_v2_to_v3(env);
                     version = 3;
+                }
+                3 => {
+                    Self::migrate_v3_to_v4(env);
+                    version = 4;
                 }
                 _ => panic_with_error!(env, Error::InvalidVersion),
             }
@@ -2216,6 +2382,46 @@ impl PolicyEngine {
     }
 
     fn migrate_v2_to_v3(_env: &Env) {}
+
+    fn migrate_v3_to_v4(env: &Env) {
+        let next_product_id: u128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::NextProductId)
+            .unwrap_or(1);
+        for product_id in 1..next_product_id {
+            if let Some(product) = env
+                .storage()
+                .persistent()
+                .get::<_, InsuranceProduct>(&StorageKey::Product(product_id))
+            {
+                if product.status == ProductStatus::Deprecated {
+                    continue;
+                }
+                let normalized_name = Self::normalize_product_name(env, &product.name);
+                let key = StorageKey::NormalizedProductName(normalized_name);
+                let mut product_ids: Vec<u128> = env
+                    .storage()
+                    .persistent()
+                    .get(&key)
+                    .unwrap_or_else(|| Vec::new(env));
+                product_ids.push_back(product_id);
+                env.storage().persistent().set(&key, &product_ids);
+                if product_ids.len() == 1 {
+                    env.storage()
+                        .persistent()
+                        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+                }
+            }
+        }
+    }
+
+    fn normalize_product_name(env: &Env, name: &String) -> String {
+        let source = name.to_string();
+        let normalized: alloc::string::String =
+            source.nfkc().flat_map(char::to_lowercase).collect();
+        String::from_str(env, &normalized)
+    }
 
     /// Require that an address is not the zero address (issue #730).
     fn require_not_zero_address(env: &Env, address: &Address) {

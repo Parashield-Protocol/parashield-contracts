@@ -55,6 +55,26 @@ fn setup() -> (
     (env, pool, usdc_id, admin, treasury, lp1)
 }
 
+#[test]
+fn guardian_upgrade_requires_unique_approvals_and_can_be_cancelled() {
+    let (env, pool, _usdc, admin, _treasury, _lp1) = setup();
+    let guardian_one = Address::generate(&env);
+    let guardian_two = Address::generate(&env);
+    let guardians = soroban_sdk::vec![&env, guardian_one.clone(), guardian_two];
+    pool.set_guardians(&admin, &guardians, &2);
+
+    let wasm_hash = soroban_sdk::BytesN::from_array(&env, &[7u8; 32]);
+    pool.upgrade(&admin, &wasm_hash, &2);
+    assert_eq!(pool.get_pending_upgrade().unwrap().approvals.len(), 0);
+
+    pool.approve_upgrade(&guardian_one, &wasm_hash);
+    assert_eq!(pool.get_pending_upgrade().unwrap().approvals.len(), 1);
+    assert!(pool.try_approve_upgrade(&guardian_one, &wasm_hash).is_err());
+
+    pool.cancel_pending_upgrade(&admin);
+    assert!(pool.get_pending_upgrade().is_none());
+}
+
 // ── initialization ────────────────────────────────────────────────────────────
 
 #[test]
