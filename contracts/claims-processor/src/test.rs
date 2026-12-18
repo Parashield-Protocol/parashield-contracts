@@ -1783,7 +1783,7 @@ fn test_non_admin_policyholder_still_files_claim() {
 fn test_payout_delay_within_bounds() {
     let w = deploy();
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
-    let delay: i64 = 365 * 24 * 60 * 60; // Exact max
+    let delay: u64 = 365 * 24 * 60 * 60; // Exact max
     cp.set_payout_delay(&w.admin, &delay);
     assert_eq!(cp.get_payout_delay(), delay as u64);
 }
