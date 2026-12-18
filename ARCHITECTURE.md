@@ -230,7 +230,7 @@ All monetary values use 7-decimal fixed point matching Stellar's native precisio
 
 ## Oracle Key Format
 
-Oracle keys follow a structured naming convention (max 9 chars = Soroban Symbol):
+Policy and product oracle keys are `Symbol`s of 3–9 alphanumeric characters, following the convention below. The oracle-verifier itself takes `key` as a `String` of up to 64 bytes; see [docs/oracle-key-format.md](docs/oracle-key-format.md).
 
 | Data type   | Key format                    | Example     |
 |-------------|-------------------------------|-------------|
@@ -263,8 +263,9 @@ Topics format: `("policy_created",)`, `("policy_claimed",)`, etc.
 | `initialized` | `Initialized { admin: Address, usdc_token: Address, oracle_address: Address }` | Fired when contract is initialized. |
 | `claims_processor_updated` | `ClaimsProcessorUpdated { claims_processor: Address }` | Fired when Claims Processor is registered. |
 | `product_created` | `ProductCreated { product_id: u128, name: Symbol, category: Symbol, premium_rate_bps: u32 }` | Fired when a new insurance product is defined. |
-| `product_paused` | `ProductPaused { product_id: u128 }` | Fired when a product is paused. |
-| `product_deprecated` | `ProductDeprecated { product_id: u128 }` | Fired when a product is deprecated. |
+| `product_paused` | `ProductPaused { product_id: u128 }` | Fired when a product is paused. Reversible: name and oracle key stay reserved. |
+| `product_unpaused` | `ProductUnpaused { product_id: u128 }` | Fired when a paused product resumes sales. |
+| `product_deprecated` | `ProductDeprecated { product_id: u128, name: String, category: Symbol, oracle_key: Symbol }` | Fired when a product is permanently retired. `name` and the `(category, oracle_key)` slot are free for reuse from this point. |
 | `policy_created` | `PolicyCreated { policy_id: u128, product_id: u128, policyholder: Address, coverage_amount: i128, premium_paid: i128 }` | Fired when a policy is purchased. |
 | `policy_cancelled` | `PolicyCancelled { policy_id: u128, policyholder: Address, refund_amount: i128 }` | Fired when a policy is cancelled and premium refunded. |
 | `policy_claimed` | `PolicyClaimed { policy_id: u128, policyholder: Address, coverage_amount: i128 }` | Fired when a claim is paid out to a policyholder. |
@@ -291,7 +292,7 @@ Topics format: `("oracle_added",)`, `("oracle_data_submitted",)`, etc.
 | `oracle_added` | `OracleAdded { oracle: Address, data_type: Symbol, weight: u32 }` | Fired when a new oracle node is registered. |
 | `oracle_removed` | `OracleRemoved { oracle: Address, data_type: Symbol }` | Fired when an oracle node is deactivated. |
 | `min_confidence_updated` | `MinConfidenceUpdated { threshold: u32 }` | Fired when global minimum confidence changes. |
-| `oracle_data_submitted` | `OracleDataSubmitted { oracle: Address, data_type: Symbol, key: Symbol, value: i128, confidence: u32, timestamp: u64 }` | Fired when an oracle submits observation data. |
+| `oracle_data_submitted` | `OracleDataSubmitted { oracle: Address, data_type: Symbol, key: String, value: i128, confidence: u32, timestamp: u64 }` | Fired when an oracle submits observation data. |
 
 ### 4. Risk Pool Events
 

@@ -12,7 +12,7 @@ use parashield_oracle_verifier::{OracleVerifier, OracleVerifierClient};
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, Ledger},
-    Address, Env, Symbol,
+    Address, Env, String, Symbol,
 };
 
 /// Chosen far enough into the epoch that timestamp arithmetic never underflows
@@ -23,8 +23,8 @@ fn weather() -> Symbol {
     symbol_short!("weather")
 }
 
-fn kisumu_key() -> Symbol {
-    symbol_short!("kis2606")
+fn kisumu_key(env: &Env) -> String {
+    String::from_str(env, "kis2606")
 }
 
 /// Register the oracle and set a tight 60 s per-feed max data age so stale-
@@ -58,8 +58,22 @@ fn stale_submission_below_threshold_records_count_no_slash() {
 
     let now = env.ledger().timestamp();
     let stale_ts = now - 300;
-    client.submit_data(&oracle, &weather(), &kisumu_key(), &20_000_000i128, &90u32, &stale_ts);
-    client.submit_data(&oracle, &weather(), &kisumu_key(), &21_000_000i128, &90u32, &stale_ts);
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &kisumu_key(&env),
+        &20_000_000i128,
+        &90u32,
+        &stale_ts,
+    );
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &kisumu_key(&env),
+        &21_000_000i128,
+        &90u32,
+        &stale_ts,
+    );
 
     assert_eq!(client.get_stale_count(&weather(), &oracle), 2);
     let rep = client.get_reputation(&oracle, &weather());
@@ -75,7 +89,14 @@ fn stale_submission_at_threshold_applies_reputation_penalty_and_resets_count() {
     let now = env.ledger().timestamp();
     let stale_ts = now - 300;
     for _ in 0..3 {
-        client.submit_data(&oracle, &weather(), &kisumu_key(), &20_000_000i128, &90u32, &stale_ts);
+        client.submit_data(
+            &oracle,
+            &weather(),
+            &kisumu_key(&env),
+            &20_000_000i128,
+            &90u32,
+            &stale_ts,
+        );
     }
 
     let rep = client.get_reputation(&oracle, &weather());
@@ -91,11 +112,32 @@ fn fresh_submission_resets_stale_count() {
 
     let now = env.ledger().timestamp();
     let stale_ts = now - 300;
-    client.submit_data(&oracle, &weather(), &kisumu_key(), &20_000_000i128, &90u32, &stale_ts);
-    client.submit_data(&oracle, &weather(), &kisumu_key(), &20_000_000i128, &90u32, &stale_ts);
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &kisumu_key(&env),
+        &20_000_000i128,
+        &90u32,
+        &stale_ts,
+    );
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &kisumu_key(&env),
+        &20_000_000i128,
+        &90u32,
+        &stale_ts,
+    );
     assert_eq!(client.get_stale_count(&weather(), &oracle), 2);
 
-    client.submit_data(&oracle, &weather(), &kisumu_key(), &21_000_000i128, &90u32, &now);
+    client.submit_data(
+        &oracle,
+        &weather(),
+        &kisumu_key(&env),
+        &21_000_000i128,
+        &90u32,
+        &now,
+    );
     assert_eq!(client.get_stale_count(&weather(), &oracle), 0);
 }
 
@@ -105,7 +147,14 @@ fn stale_gate_is_disabled_when_threshold_zero_default() {
     let now = env.ledger().timestamp();
     let stale_ts = now - 300;
     for _ in 0..10 {
-        client.submit_data(&oracle, &weather(), &kisumu_key(), &20_000_000i128, &90u32, &stale_ts);
+        client.submit_data(
+            &oracle,
+            &weather(),
+            &kisumu_key(&env),
+            &20_000_000i128,
+            &90u32,
+            &stale_ts,
+        );
     }
     assert_eq!(client.get_stale_count(&weather(), &oracle), 10);
     let rep = client.get_reputation(&oracle, &weather());

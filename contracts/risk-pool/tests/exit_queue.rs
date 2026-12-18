@@ -1,4 +1,5 @@
 #![cfg(test)]
+#![allow(clippy::inconsistent_digit_grouping)]
 
 //! Issue #458: risk-pool exit-queue concurrency coverage.
 //!
@@ -79,13 +80,19 @@ const EXIT_20: i128 = 20_000_000_000; // over-the-limit top-up amount
 fn sequential_exit_requests_accumulate_into_one_entry() {
     let (_env, pool, lp, _usdc) = setup();
     let shares = deposit(&pool, &lp, 1_000_000_0000000i128);
-    assert!(shares >= EXIT_150, "sanity: minted enough shares to cover the top-up");
+    assert!(
+        shares >= EXIT_150,
+        "sanity: minted enough shares to cover the top-up"
+    );
 
     pool.request_exit(&lp, &EXIT_100);
     pool.request_exit(&lp, &EXIT_50);
 
     let info = pool.get_exit_info(&lp);
-    assert_eq!(info.shares, EXIT_150, "second request must add to the first");
+    assert_eq!(
+        info.shares, EXIT_150,
+        "second request must add to the first"
+    );
     // Pool-wide queued counter also reflects the accumulation.
     assert_eq!(pool.get_queued_exit_shares(), EXIT_150);
 }

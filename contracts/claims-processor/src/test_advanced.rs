@@ -7,12 +7,12 @@ extern crate std;
 use super::*;
 use parashield_oracle_verifier::{OracleVerifier, OracleVerifierClient};
 use parashield_policy_engine::{
-    CreateProductParams, PolicyEngine, PolicyEngineClient, TriggerComparison, TriggerType,
+    CreateProductParams, PolicyEngine, PolicyEngineClient, PolicyStatus, TriggerComparison,
+    TriggerType,
 };
 use parashield_risk_pool::{RiskPool, RiskPoolClient};
 use soroban_sdk::{
-    contract, contractimpl,
-    symbol_short,
+    contract, contractimpl, symbol_short,
     testutils::{Address as _, Ledger},
     token::StellarAssetClient,
     Address, Env,
@@ -43,13 +43,15 @@ impl ReentrantPayoutToken {
         env.storage()
             .instance()
             .set(&symbol_short!("claims"), &claims_processor);
-        env.storage().instance().set(&symbol_short!("claim"), &claim_id);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("claim"), &claim_id);
     }
 
     pub fn reentry_blocked(env: Env) -> bool {
         env.storage()
             .instance()
-            .get(&symbol_short!("reentry_blocked"))
+            .get(&symbol_short!("blocked"))
             .unwrap_or(false)
     }
 
@@ -61,13 +63,21 @@ impl ReentrantPayoutToken {
         env.storage()
             .instance()
             .set(&from_key, &(from_balance - amount));
-        env.storage().instance().set(&to_key, &(to_balance + amount));
+        env.storage()
+            .instance()
+            .set(&to_key, &(to_balance + amount));
 
-        let armed: bool = env.storage().instance().get(&symbol_short!("armed")).unwrap_or(false);
+        let armed: bool = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("armed"))
+            .unwrap_or(false);
         if !armed {
             return;
         }
-        env.storage().instance().set(&symbol_short!("armed"), &false);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("armed"), &false);
 
         let claims_processor: Address = env
             .storage()
@@ -79,18 +89,15 @@ impl ReentrantPayoutToken {
             .instance()
             .get(&symbol_short!("claim"))
             .unwrap();
-        let expected = soroban_sdk::Error::from_contract_error(
-            Error::PayoutDelayNotElapsed as u32,
-        );
-        let blocked = match ClaimsProcessorClient::new(&env, &claims_processor)
-            .try_claim_payout(&claim_id)
-        {
-            Err(Ok(error)) => error == expected,
-            _ => false,
-        };
+        let expected = soroban_sdk::Error::from_contract_error(Error::PayoutDelayNotElapsed as u32);
+        let blocked =
+            match ClaimsProcessorClient::new(&env, &claims_processor).try_claim_payout(&claim_id) {
+                Err(Ok(error)) => error == expected,
+                _ => false,
+            };
         env.storage()
             .instance()
-            .set(&symbol_short!("reentry_blocked"), &blocked);
+            .set(&symbol_short!("blocked"), &blocked);
     }
 }
 
@@ -214,7 +221,7 @@ fn buy_crop_policy(w: &World, buyer: &Address, product_id: u128) -> u128 {
     StellarAssetClient::new(&w.env, &w.usdc).mint(&w.pool_id, &10_000_000_000i128);
     StellarAssetClient::new(&w.env, &w.usdc).mint(&w.policy_id, &20_000_000_000i128);
     // Deposit to pool and lock coverage for the policy
-    RiskPoolClient::new(&w.env, &w.pool_id).deposit(&buyer, &10_000_000_000i128, &0i128, &false);
+    RiskPoolClient::new(&w.env, &w.pool_id).deposit(buyer, &10_000_000_000i128, &0i128, &false);
 
     let policy_id = PolicyEngineClient::new(&w.env, &w.policy_id).buy_policy(
         buyer,
@@ -235,7 +242,7 @@ fn submit_rainfall(w: &World, mm_7dec: i128) {
     OracleVerifierClient::new(&w.env, &w.oracle_id).submit_data(
         &w.oracle_w,
         &symbol_short!("weather"),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&w.env, "kis2606"),
         &mm_7dec,
         &95u32,
         &w.env.ledger().timestamp(),
@@ -377,7 +384,8 @@ fn test_staleness_threshold_boundary() {
         .initialize(&admin, &policy_id, &pool_id, &oracle_id, &10u64);
 
     ClaimsProcessorClient::new(&env, &claims_id).add_keeper(&admin, &keeper);
-    ClaimsProcessorClient::new(&env, &claims_id).register_claim_type(&admin, &symbol_short!("crop"));
+    ClaimsProcessorClient::new(&env, &claims_id)
+        .register_claim_type(&admin, &symbol_short!("crop"));
     PolicyEngineClient::new(&env, &policy_id).set_claims_processor(&admin, &claims_id);
 
     let pid = PolicyEngineClient::new(&env, &policy_id).create_product(
@@ -418,7 +426,7 @@ fn test_staleness_threshold_boundary() {
     OracleVerifierClient::new(&env, &oracle_id).submit_data(
         &oracle_wallet,
         &symbol_short!("weather"),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&env, "kis2606"),
         &20_000_000,
         &95u32,
         &env.ledger().timestamp(),
@@ -656,14 +664,14 @@ fn run_migrations_accepts_sequenced_supported_versions() {
 }
 
 #[test]
-#[should_panic(expected = "invalid migration version")]
+#[should_panic(expected = "Error(Contract, #11)")]
 fn run_migrations_rejects_downgrade() {
     let env = Env::default();
     ClaimsProcessor::run_migrations(&env, 2, 1);
 }
 
 #[test]
-#[should_panic(expected = "invalid migration version")]
+#[should_panic(expected = "Error(Contract, #11)")]
 fn run_migrations_rejects_unsupported_target() {
     let env = Env::default();
     ClaimsProcessor::run_migrations(&env, 1, 4);
@@ -749,7 +757,10 @@ fn test_fraud_rule_rate_fires_independently() {
 
     // First claim: claimant has no prior submissions, rate rule must NOT fire
     let cid1 = cp.submit_claim(&buyer, &pol_id1);
-    assert!(cp.get_fraud_record(&cid1).is_none(), "first claim must not trip rate rule");
+    assert!(
+        cp.get_fraud_record(&cid1).is_none(),
+        "first claim must not trip rate rule"
+    );
 
     // Second claim submitted 1800s later (within 3600s rate window)
     w.env.ledger().with_mut(|l| l.timestamp += 1800);
@@ -757,7 +768,9 @@ fn test_fraud_rule_rate_fires_independently() {
     let cid2 = cp.submit_claim(&buyer, &pol_id2);
 
     // Rate rule must fire independently with score 30 and bit 0 set
-    let record = cp.get_fraud_record(&cid2).expect("second claim within rate window must be flagged");
+    let record = cp
+        .get_fraud_record(&cid2)
+        .expect("second claim within rate window must be flagged");
     assert_eq!(record.score, 30);
     assert_eq!(record.flags, FRAUD_FLAG_RATE);
 
@@ -765,7 +778,10 @@ fn test_fraud_rule_rate_fires_independently() {
     w.env.ledger().with_mut(|l| l.timestamp += 4000);
     let pol_id3 = buy_crop_policy_with_key(&w, &buyer, p3, symbol_short!("kis2603"), COVERAGE);
     let cid3 = cp.submit_claim(&buyer, &pol_id3);
-    assert!(cp.get_fraud_record(&cid3).is_none(), "claim outside rate window must not trip rate rule");
+    assert!(
+        cp.get_fraud_record(&cid3).is_none(),
+        "claim outside rate window must not trip rate rule"
+    );
 }
 
 #[test]
@@ -812,14 +828,19 @@ fn test_fraud_rule_burst_fires_independently() {
     // Claim 3: projected burst count = 3 >= 3 -> burst rule fires independently!
     w.env.ledger().with_mut(|l| l.timestamp += 100);
     let cid3 = cp.submit_claim(&buyer, &pol3);
-    let record = cp.get_fraud_record(&cid3).expect("3rd claim in burst window must be flagged");
+    let record = cp
+        .get_fraud_record(&cid3)
+        .expect("3rd claim in burst window must be flagged");
     assert_eq!(record.score, 40);
     assert_eq!(record.flags, FRAUD_FLAG_BURST);
 
     // Claim 4 after burst bucket expired (> 3600s) -> bucket resets, burst count = 1 -> not flagged
     w.env.ledger().with_mut(|l| l.timestamp += 4000);
     let cid4 = cp.submit_claim(&buyer, &pol4);
-    assert!(cp.get_fraud_record(&cid4).is_none(), "claim after burst bucket expired must not be flagged");
+    assert!(
+        cp.get_fraud_record(&cid4).is_none(),
+        "claim after burst bucket expired must not be flagged"
+    );
 }
 
 #[test]
@@ -864,9 +885,12 @@ fn test_fraud_rule_coverage_anomaly_fires_independently() {
 
     // Policy 3: coverage 1_000_000_000 (> 2 * 400_000_000) -> coverage anomaly fires independently!
     w.env.ledger().with_mut(|l| l.timestamp += 1000);
-    let pol3 = buy_crop_policy_with_key(&w, &buyer, p3, symbol_short!("kis2603"), 1_000_000_000i128);
+    let pol3 =
+        buy_crop_policy_with_key(&w, &buyer, p3, symbol_short!("kis2603"), 1_000_000_000i128);
     let cid3 = cp.submit_claim(&buyer, &pol3);
-    let record = cp.get_fraud_record(&cid3).expect("coverage exceeding 2x rolling max must be flagged");
+    let record = cp
+        .get_fraud_record(&cid3)
+        .expect("coverage exceeding 2x rolling max must be flagged");
     assert_eq!(record.score, 45);
     assert_eq!(record.flags, FRAUD_FLAG_COVERAGE);
 }
@@ -904,7 +928,10 @@ fn test_fraud_multiple_rules_sum_correctly() {
     // 2. All 3 rules: Rate (30) + Burst (25) + Coverage (35) when coverage (500) > 3 * 100
     let (score2, flags2) = ClaimsProcessor::score_submission(&cfg, now, &history, 500);
     assert_eq!(score2, 90);
-    assert_eq!(flags2, FRAUD_FLAG_RATE | FRAUD_FLAG_BURST | FRAUD_FLAG_COVERAGE);
+    assert_eq!(
+        flags2,
+        FRAUD_FLAG_RATE | FRAUD_FLAG_BURST | FRAUD_FLAG_COVERAGE
+    );
 
     // 3. Rate (30) + Coverage (35) when burst does not fire (burst_count = 5)
     let mut cfg_no_burst = cfg.clone();
@@ -918,7 +945,8 @@ fn test_fraud_multiple_rules_sum_correctly() {
     let mut history_burst_active = history.clone();
     history_burst_active.last_submission_at = 1000; // 5000 - 1000 = 4000 > 3600 rate window
     history_burst_active.burst_bucket_start = 4500; // 5000 - 4500 = 500 < 3600 burst window
-    let (score4, flags4) = ClaimsProcessor::score_submission(&cfg, now_later, &history_burst_active, 500);
+    let (score4, flags4) =
+        ClaimsProcessor::score_submission(&cfg, now_later, &history_burst_active, 500);
     assert_eq!(score4, 60);
     assert_eq!(flags4, FRAUD_FLAG_BURST | FRAUD_FLAG_COVERAGE);
 }
@@ -957,7 +985,9 @@ fn test_fraud_threshold_boundary_exact_score_flagged() {
 
     // score == threshold (30 == 30) must be flagged
     let cid2 = cp.submit_claim(&buyer, &pol2);
-    let record = cp.get_fraud_record(&cid2).expect("score == threshold must be flagged");
+    let record = cp
+        .get_fraud_record(&cid2)
+        .expect("score == threshold must be flagged");
     assert_eq!(record.score, 30);
 
     // Now reconfigure threshold = 31: score (30) < threshold (31) must NOT be flagged
@@ -979,7 +1009,10 @@ fn test_fraud_threshold_boundary_exact_score_flagged() {
     w.env.ledger().with_mut(|l| l.timestamp += 1000);
     let pol3 = buy_crop_policy_with_key(&w, &buyer, p3, symbol_short!("kis2603"), COVERAGE);
     let cid3 = cp.submit_claim(&buyer, &pol3);
-    assert!(cp.get_fraud_record(&cid3).is_none(), "score < threshold must not be flagged");
+    assert!(
+        cp.get_fraud_record(&cid3).is_none(),
+        "score < threshold must not be flagged"
+    );
 }
 
 #[test]
@@ -1246,7 +1279,7 @@ fn claim_payout_blocks_reentry_during_token_transfer() {
     OracleVerifierClient::new(&env, &oracle_id).submit_data(
         &oracle_wallet,
         &symbol_short!("weather"),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&env, "kis2606"),
         &20_000_000i128,
         &95u32,
         &env.ledger().timestamp(),
@@ -1353,7 +1386,9 @@ fn test_installment_schedule_creates_correct_payments() {
     assert_eq!(sched.first_installment_at, sched_time + interval);
 
     // 1st installment: advance to first_installment_at
-    w.env.ledger().with_mut(|l| l.timestamp = sched.first_installment_at);
+    w.env
+        .ledger()
+        .with_mut(|l| l.timestamp = sched.first_installment_at);
     let paid1 = cp.claim_installment(&buyer, &claim_id);
     assert_eq!(paid1, 250_000_000);
     let sched_after_1 = cp.get_claim(&claim_id).installments.get_unchecked(0);

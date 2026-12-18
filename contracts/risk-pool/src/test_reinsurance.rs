@@ -32,12 +32,22 @@ mod mock_reinsurer {
     #[soroban_sdk::contractimpl]
     impl MockReinsurer {
         pub fn init(env: Env, usdc: Address) {
-            env.storage().instance().set(&Symbol::new(&env, "usdc"), &usdc);
+            env.storage()
+                .instance()
+                .set(&Symbol::new(&env, "usdc"), &usdc);
         }
 
         pub fn recover(env: Env, caller: Address, _policy_id: u128, amount: i128) -> i128 {
-            let usdc: Address = env.storage().instance().get(&Symbol::new(&env, "usdc")).unwrap();
-            token::Client::new(&env, &usdc).transfer(&env.current_contract_address(), &caller, &amount);
+            let usdc: Address = env
+                .storage()
+                .instance()
+                .get(&Symbol::new(&env, "usdc"))
+                .unwrap();
+            token::Client::new(&env, &usdc).transfer(
+                &env.current_contract_address(),
+                &caller,
+                &amount,
+            );
             amount
         }
     }
@@ -55,13 +65,23 @@ mod mock_stingy_reinsurer {
     #[soroban_sdk::contractimpl]
     impl MockStingyReinsurer {
         pub fn init(env: Env, usdc: Address) {
-            env.storage().instance().set(&Symbol::new(&env, "usdc"), &usdc);
+            env.storage()
+                .instance()
+                .set(&Symbol::new(&env, "usdc"), &usdc);
         }
 
         pub fn recover(env: Env, caller: Address, _policy_id: u128, amount: i128) -> i128 {
-            let usdc: Address = env.storage().instance().get(&Symbol::new(&env, "usdc")).unwrap();
+            let usdc: Address = env
+                .storage()
+                .instance()
+                .get(&Symbol::new(&env, "usdc"))
+                .unwrap();
             let half = amount / 2;
-            token::Client::new(&env, &usdc).transfer(&env.current_contract_address(), &caller, &half);
+            token::Client::new(&env, &usdc).transfer(
+                &env.current_contract_address(),
+                &caller,
+                &half,
+            );
             half
         }
     }
@@ -79,17 +99,29 @@ mod mock_over_reporting_reinsurer {
     #[soroban_sdk::contractimpl]
     impl MockOverReportingReinsurer {
         pub fn init(env: Env, usdc: Address) {
-            env.storage().instance().set(&Symbol::new(&env, "usdc"), &usdc);
+            env.storage()
+                .instance()
+                .set(&Symbol::new(&env, "usdc"), &usdc);
         }
 
         pub fn recover(env: Env, caller: Address, _policy_id: u128, amount: i128) -> i128 {
-            let usdc: Address = env.storage().instance().get(&Symbol::new(&env, "usdc")).unwrap();
-            token::Client::new(&env, &usdc).transfer(&env.current_contract_address(), &caller, &amount);
+            let usdc: Address = env
+                .storage()
+                .instance()
+                .get(&Symbol::new(&env, "usdc"))
+                .unwrap();
+            token::Client::new(&env, &usdc).transfer(
+                &env.current_contract_address(),
+                &caller,
+                &amount,
+            );
             amount * 2
         }
     }
 }
-pub use mock_over_reporting_reinsurer::{MockOverReportingReinsurer, MockOverReportingReinsurerClient};
+pub use mock_over_reporting_reinsurer::{
+    MockOverReportingReinsurer, MockOverReportingReinsurerClient,
+};
 
 fn setup() -> (Env, RiskPoolClient<'static>, Address, Address, Address) {
     let env = Env::default();
@@ -100,8 +132,12 @@ fn setup() -> (Env, RiskPoolClient<'static>, Address, Address, Address) {
     let policy_engine = Address::generate(&env);
     let claims_processor = Address::generate(&env);
 
-    let usdc_id = env.register_stellar_asset_contract_v2(admin.clone()).address();
-    let backstop_id = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let usdc_id = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let backstop_id = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
     let pool_id = env.register(RiskPool, ());
     let pool = RiskPoolClient::new(&env, &pool_id);
 
@@ -139,7 +175,12 @@ fn set_reinsurance_requires_admin() {
     let (env, pool, _usdc, _admin, _cp) = setup();
     let reinsurer = Address::generate(&env);
     let impostor = Address::generate(&env);
-    let result = pool.try_set_reinsurance(&impostor, &reinsurer, &1_000_0000000i128, &100_000_0000000i128);
+    let result = pool.try_set_reinsurance(
+        &impostor,
+        &reinsurer,
+        &1_000_0000000i128,
+        &100_000_0000000i128,
+    );
     assert!(result.is_err());
 }
 
@@ -184,8 +225,14 @@ fn send_premium_to_reinsurer_transfers_and_tracks_total() {
 
     pool.send_premium_to_reinsurer(&admin, &10_000_0000000i128);
 
-    assert_eq!(token::Client::new(&env, &usdc).balance(&reinsurer), 10_000_0000000i128);
-    assert_eq!(pool.get_reinsurance_stats().total_premium_paid, 10_000_0000000i128);
+    assert_eq!(
+        token::Client::new(&env, &usdc).balance(&reinsurer),
+        10_000_0000000i128
+    );
+    assert_eq!(
+        pool.get_reinsurance_stats().total_premium_paid,
+        10_000_0000000i128
+    );
 }
 
 /// A claim loss below the attachment point is retained by the pool
@@ -197,10 +244,16 @@ fn loss_below_attachment_point_recovers_nothing() {
     MockReinsurerClient::new(&env, &reinsurer_id).init(&usdc);
     token::StellarAssetClient::new(&env, &usdc).mint(&reinsurer_id, &1_000_000_0000000i128);
 
-    pool.set_reinsurance(&admin, &reinsurer_id, &10_000_0000000i128, &1_000_000_0000000i128);
+    pool.set_reinsurance(
+        &admin,
+        &reinsurer_id,
+        &10_000_0000000i128,
+        &1_000_000_0000000i128,
+    );
 
     release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 5_000_0000000i128);
-    let recovered = pool.request_reinsurance_recovery(&claims_processor, &1u128, &5_000_0000000i128);
+    let recovered =
+        pool.request_reinsurance_recovery(&claims_processor, &1u128, &5_000_0000000i128);
     assert_eq!(recovered, 0);
     assert_eq!(pool.get_reinsurance_stats().total_recovered, 0);
 }
@@ -214,20 +267,35 @@ fn loss_above_attachment_point_recovers_the_excess() {
     MockReinsurerClient::new(&env, &reinsurer_id).init(&usdc);
     token::StellarAssetClient::new(&env, &usdc).mint(&reinsurer_id, &1_000_000_0000000i128);
 
-    pool.set_reinsurance(&admin, &reinsurer_id, &10_000_0000000i128, &1_000_000_0000000i128);
+    pool.set_reinsurance(
+        &admin,
+        &reinsurer_id,
+        &10_000_0000000i128,
+        &1_000_000_0000000i128,
+    );
 
     release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 50_000_0000000i128);
     let deposited_before = pool.get_stats().total_deposited;
 
     // Loss of 50,000; attachment point 10,000 → excess of 40,000 eligible.
-    let recovered = pool.request_reinsurance_recovery(&claims_processor, &1u128, &50_000_0000000i128);
+    let recovered =
+        pool.request_reinsurance_recovery(&claims_processor, &1u128, &50_000_0000000i128);
     assert_eq!(recovered, 40_000_0000000i128);
 
     let stats = pool.get_reinsurance_stats();
     assert_eq!(stats.total_recovered, 40_000_0000000i128);
-    assert_eq!(stats.coverage_remaining, 1_000_000_0000000i128 - 40_000_0000000i128);
-    assert_eq!(pool.get_stats().total_deposited, deposited_before + 40_000_0000000i128);
-    assert_eq!(token::Client::new(&env, &usdc).balance(&pool.address), pool.get_stats().total_deposited);
+    assert_eq!(
+        stats.coverage_remaining,
+        1_000_000_0000000i128 - 40_000_0000000i128
+    );
+    assert_eq!(
+        pool.get_stats().total_deposited,
+        deposited_before + 40_000_0000000i128
+    );
+    assert_eq!(
+        token::Client::new(&env, &usdc).balance(&pool.address),
+        pool.get_stats().total_deposited
+    );
 }
 
 /// Recovery never exceeds the cumulative `coverage_limit`, even across
@@ -270,9 +338,13 @@ fn reinsurer_short_capacity_partial_recovery_is_recorded_honestly() {
     pool.set_reinsurance(&admin, &reinsurer_id, &0i128, &1_000_000_0000000i128);
 
     release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 10_000_0000000i128);
-    let recovered = pool.request_reinsurance_recovery(&claims_processor, &1u128, &10_000_0000000i128);
+    let recovered =
+        pool.request_reinsurance_recovery(&claims_processor, &1u128, &10_000_0000000i128);
     assert_eq!(recovered, 5_000_0000000i128); // stingy reinsurer only pays half
-    assert_eq!(pool.get_reinsurance_stats().total_recovered, 5_000_0000000i128);
+    assert_eq!(
+        pool.get_reinsurance_stats().total_recovered,
+        5_000_0000000i128
+    );
 }
 
 /// A reinsurer that reports paying more than was requested is clamped to
@@ -289,11 +361,18 @@ fn over_reporting_reinsurer_is_clamped_to_requested_amount() {
     pool.set_reinsurance(&admin, &reinsurer_id, &0i128, &12_000_0000000i128);
 
     release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 10_000_0000000i128);
-    let recovered = pool.request_reinsurance_recovery(&claims_processor, &1u128, &10_000_0000000i128);
+    let recovered =
+        pool.request_reinsurance_recovery(&claims_processor, &1u128, &10_000_0000000i128);
     // Requested 10,000; reinsurer reports 20,000 — clamped to 10,000.
     assert_eq!(recovered, 10_000_0000000i128);
-    assert_eq!(pool.get_reinsurance_stats().total_recovered, 10_000_0000000i128);
-    assert_eq!(pool.get_reinsurance_stats().coverage_remaining, 2_000_0000000i128);
+    assert_eq!(
+        pool.get_reinsurance_stats().total_recovered,
+        10_000_0000000i128
+    );
+    assert_eq!(
+        pool.get_reinsurance_stats().coverage_remaining,
+        2_000_0000000i128
+    );
 }
 
 /// Pausing the arrangement preserves its configuration and stats but
@@ -309,13 +388,15 @@ fn inactive_reinsurance_recovers_nothing_but_keeps_config() {
     pool.set_reinsurance_active(&admin, &false);
 
     release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 10_000_0000000i128);
-    let recovered = pool.request_reinsurance_recovery(&claims_processor, &1u128, &10_000_0000000i128);
+    let recovered =
+        pool.request_reinsurance_recovery(&claims_processor, &1u128, &10_000_0000000i128);
     assert_eq!(recovered, 0);
     assert!(!pool.get_reinsurance().unwrap().active);
 
     pool.set_reinsurance_active(&admin, &true);
     release_claim_lock(&env, &pool, &usdc, &claims_processor, 2, 10_000_0000000i128);
-    let recovered = pool.request_reinsurance_recovery(&claims_processor, &2u128, &10_000_0000000i128);
+    let recovered =
+        pool.request_reinsurance_recovery(&claims_processor, &2u128, &10_000_0000000i128);
     assert_eq!(recovered, 10_000_0000000i128);
 }
 
@@ -372,7 +453,10 @@ fn reinsurance_recovery_below_at_and_above_coverage_limit() {
     release_claim_lock(&env, &pool, &usdc, &claims_processor, 2, 30_000_0000000i128);
     let r1 = pool.request_reinsurance_recovery(&claims_processor, &2u128, &30_000_0000000i128);
     assert_eq!(r1, 20_000_0000000i128);
-    assert_eq!(pool.get_reinsurance_stats().total_recovered, 20_000_0000000i128);
+    assert_eq!(
+        pool.get_reinsurance_stats().total_recovered,
+        20_000_0000000i128
+    );
     assert_eq!(
         pool.get_reinsurance_stats().coverage_remaining,
         30_000_0000000i128
@@ -422,7 +506,8 @@ fn recovery_requires_a_claim_released_lock() {
     pool.release_for_expiry(&claims_processor, &1u128);
 
     let expired = pool.request_reinsurance_recovery(&claims_processor, &1u128, &50_000_0000000i128);
-    let unreleased = pool.request_reinsurance_recovery(&claims_processor, &2u128, &50_000_0000000i128);
+    let unreleased =
+        pool.request_reinsurance_recovery(&claims_processor, &2u128, &50_000_0000000i128);
 
     assert_eq!(expired, 0);
     assert_eq!(unreleased, 0);
@@ -443,8 +528,14 @@ fn recovery_is_capped_by_released_claim_lock_per_policy() {
 
     assert_eq!(first, 10_000_0000000i128);
     assert_eq!(second, 0);
-    assert_eq!(pool.get_reinsurance_stats().total_recovered, 10_000_0000000i128);
-    assert_eq!(token::Client::new(&env, &usdc).balance(&pool.address), pool.get_stats().total_deposited);
+    assert_eq!(
+        pool.get_reinsurance_stats().total_recovered,
+        10_000_0000000i128
+    );
+    assert_eq!(
+        token::Client::new(&env, &usdc).balance(&pool.address),
+        pool.get_stats().total_deposited
+    );
 }
 
 /// Partial liquidation seizes shares proportional to undercollateralization
@@ -547,7 +638,7 @@ fn liquidate_position_rejects_ineligible_positions() {
     // 1. No locked capital -> position_liability == 0 -> rejected (#11).
     assert_eq!(
         pool.try_liquidate_position(&admin, &lp1),
-        Err(Ok(Error::Undercollateralized))
+        Err(Ok(Error::Undercollateralized.into()))
     );
 
     // 2. Lock 50% (100 of 200 USDC): available = 100, locked = 100 ->
@@ -555,7 +646,7 @@ fn liquidate_position_rejects_ineligible_positions() {
     pool.lock_for_policy(&admin, &1u128, &100_0000000i128);
     assert_eq!(
         pool.try_liquidate_position(&admin, &lp1),
-        Err(Ok(Error::Undercollateralized))
+        Err(Ok(Error::Undercollateralized.into()))
     );
 }
 
@@ -584,7 +675,7 @@ fn liquidate_position_rejects_unauthorized_caller_without_blanket_auth() {
     }]);
 
     let res = pool.try_liquidate_position(&outsider, &lp1);
-    assert_eq!(res, Err(Ok(Error::Unauthorized)));
+    assert_eq!(res, Err(Ok(Error::Unauthorized.into())));
     assert_eq!(pool.get_position(&lp1).unwrap().shares, 100_0000000i128);
 }
 
@@ -654,12 +745,14 @@ fn liquidate_position_settles_and_pays_out_accrued_yield() {
     let yield_claimed_topic = Symbol::new(&env, "yield_claimed");
     let found = env.events().all().iter().any(|event| {
         event.0 == pool.address
-            && event
-                .1
-                .iter()
-                .any(|t| soroban_sdk::TryFromVal::try_from_val(&env, &t) == Ok(yield_claimed_topic.clone()))
+            && event.1.iter().any(|t| {
+                soroban_sdk::TryFromVal::try_from_val(&env, &t) == Ok(yield_claimed_topic.clone())
+            })
     });
-    assert!(found, "liquidate_position must emit yield_claimed for the settled yield");
+    assert!(
+        found,
+        "liquidate_position must emit yield_claimed for the settled yield"
+    );
 
     // The position's own remaining yield debt reflects the settlement, so a
     // later claim does not double-pay the already-settled amount.

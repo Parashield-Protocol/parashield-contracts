@@ -16,7 +16,7 @@ use parashield_oracle_verifier::{
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, Ledger},
-    Address, Env, Symbol, Vec,
+    Address, Env, String, Symbol, Vec,
 };
 
 const NOW_TS: u64 = 1_748_736_000;
@@ -25,13 +25,13 @@ fn weather() -> Symbol {
     symbol_short!("weather")
 }
 
+#[allow(dead_code)]
 struct TestWorld {
     env: Env,
     admin: Address,
     keeper: Address,
     oracle: Address,
     claims_client: ClaimsProcessorClient<'static>,
-    #[allow(dead_code)]
     oracle_client: OracleVerifierClient<'static>,
 }
 
@@ -52,10 +52,10 @@ fn setup() -> TestWorld {
     oracle_client.add_oracle(&admin, &oracle, &weather(), &100u32);
 
     let mut submissions = Vec::new(&env);
-    submissions.push_back((symbol_short!("rain"), 120i128, 100u32, NOW_TS));
-    submissions.push_back((symbol_short!("wind"), 45i128, 100u32, NOW_TS));
-    submissions.push_back((symbol_short!("temp"), 38i128, 100u32, NOW_TS));
-    submissions.push_back((symbol_short!("hum"), 85i128, 100u32, NOW_TS));
+    submissions.push_back((String::from_str(&env, "rain"), 120i128, 100u32, NOW_TS));
+    submissions.push_back((String::from_str(&env, "wind"), 45i128, 100u32, NOW_TS));
+    submissions.push_back((String::from_str(&env, "temp"), 38i128, 100u32, NOW_TS));
+    submissions.push_back((String::from_str(&env, "hum"), 85i128, 100u32, NOW_TS));
 
     oracle_client.batch_submit_data(&oracle, &weather(), &submissions);
 
@@ -90,10 +90,10 @@ fn build_queries(env: &Env) -> Vec<OracleReadingQuery> {
     // Reading 1: rain > 100 (should be true: 120 > 100)
     queries.push_back(OracleReadingQuery {
         data_type: weather(),
-        key: symbol_short!("rain"),
+        key: String::from_str(env, "rain"),
         condition: TriggerCondition {
             data_type: weather(),
-            key: symbol_short!("rain"),
+            key: String::from_str(env, "rain"),
             threshold: 100,
             comparison: TriggerComparison::GreaterThan,
             tolerance: 0,
@@ -104,10 +104,10 @@ fn build_queries(env: &Env) -> Vec<OracleReadingQuery> {
     // Reading 2: wind > 50 (should be false: 45 > 50 is false)
     queries.push_back(OracleReadingQuery {
         data_type: weather(),
-        key: symbol_short!("wind"),
+        key: String::from_str(env, "wind"),
         condition: TriggerCondition {
             data_type: weather(),
-            key: symbol_short!("wind"),
+            key: String::from_str(env, "wind"),
             threshold: 50,
             comparison: TriggerComparison::GreaterThan,
             tolerance: 0,
@@ -118,10 +118,10 @@ fn build_queries(env: &Env) -> Vec<OracleReadingQuery> {
     // Reading 3: temp < 40 (should be true: 38 < 40)
     queries.push_back(OracleReadingQuery {
         data_type: weather(),
-        key: symbol_short!("temp"),
+        key: String::from_str(env, "temp"),
         condition: TriggerCondition {
             data_type: weather(),
-            key: symbol_short!("temp"),
+            key: String::from_str(env, "temp"),
             threshold: 40,
             comparison: TriggerComparison::LessThan,
             tolerance: 0,
@@ -132,10 +132,10 @@ fn build_queries(env: &Env) -> Vec<OracleReadingQuery> {
     // Reading 4: hum > 80 (should be true: 85 > 80)
     queries.push_back(OracleReadingQuery {
         data_type: weather(),
-        key: symbol_short!("hum"),
+        key: String::from_str(env, "hum"),
         condition: TriggerCondition {
             data_type: weather(),
-            key: symbol_short!("hum"),
+            key: String::from_str(env, "hum"),
             threshold: 80,
             comparison: TriggerComparison::GreaterThan,
             tolerance: 0,
@@ -153,10 +153,10 @@ fn test_batch_verify_oracle_readings_returns_correct_evaluations() {
 
     let results = w.claims_client.batch_verify_oracle_readings(&queries);
     assert_eq!(results.len(), 4);
-    assert_eq!(results.get(0).unwrap(), true);   // rain > 100
-    assert_eq!(results.get(1).unwrap(), false);  // wind > 50
-    assert_eq!(results.get(2).unwrap(), true);   // temp < 40
-    assert_eq!(results.get(3).unwrap(), true);   // hum > 80
+    assert!(results.get(0).unwrap()); // rain > 100
+    assert!(!results.get(1).unwrap()); // wind > 50
+    assert!(results.get(2).unwrap()); // temp < 40
+    assert!(results.get(3).unwrap()); // hum > 80
 }
 
 #[test]

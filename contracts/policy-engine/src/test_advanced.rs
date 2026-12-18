@@ -4,7 +4,10 @@
 
 extern crate std;
 
-use soroban_sdk::{testutils::{Address as _, Ledger as _}, token, vec, Address, Env, String};
+use soroban_sdk::{
+    testutils::{Address as _, Ledger as _},
+    token, vec, Address, Env, String,
+};
 
 use crate::{
     BatchBuyItem, CreateProductParams, PolicyEngine, PolicyEngineClient, ProductStatus,
@@ -29,7 +32,14 @@ fn basic_params(env: &Env, usdc: &Address) -> CreateProductParams {
     }
 }
 
-fn setup() -> (Env, PolicyEngineClient<'static>, Address, Address, Address, Address) {
+fn setup() -> (
+    Env,
+    PolicyEngineClient<'static>,
+    Address,
+    Address,
+    Address,
+    Address,
+) {
     let env = Env::default();
     env.mock_all_auths();
 
@@ -332,8 +342,14 @@ fn batch_buy_policy_creates_all_policies_and_pulls_premium() {
 
     let listed = pe.get_user_policies(&user, &0u32, &10u32);
     assert_eq!(listed.len(), 2);
-    assert_eq!(pe.get_policy(&ids.get_unchecked(0)).coverage_amount, 200_0000000i128);
-    assert_eq!(pe.get_policy(&ids.get_unchecked(1)).coverage_amount, 300_0000000i128);
+    assert_eq!(
+        pe.get_policy(&ids.get_unchecked(0)).coverage_amount,
+        200_0000000i128
+    );
+    assert_eq!(
+        pe.get_policy(&ids.get_unchecked(1)).coverage_amount,
+        300_0000000i128
+    );
 }
 
 #[test]
@@ -363,7 +379,10 @@ fn batch_buy_policy_honors_each_optional_start_time() {
     ];
 
     let ids = pe.batch_buy_policy(&user, &items);
-    assert_eq!(pe.get_policy(&ids.get_unchecked(0)).start_time, scheduled_start);
+    assert_eq!(
+        pe.get_policy(&ids.get_unchecked(0)).start_time,
+        scheduled_start
+    );
     assert_eq!(pe.get_policy(&ids.get_unchecked(1)).start_time, now);
 }
 
@@ -373,8 +392,7 @@ fn cancellation_refunds_product_token_during_cooling_off_window() {
     let alternate_token = env
         .register_stellar_asset_contract_v2(admin.clone())
         .address();
-    token::StellarAssetClient::new(&env, &alternate_token)
-        .mint(&user, &10_000_0000000i128);
+    token::StellarAssetClient::new(&env, &alternate_token).mint(&user, &10_000_0000000i128);
     let mut params = basic_params(&env, &usdc);
     params.expected_token = alternate_token.clone();
     let product_id = pe.create_product(&admin, &params);
@@ -467,7 +485,12 @@ fn transfer_policy_moves_ownership_and_index() {
     let to = Address::generate(&env);
     let prod_id = pe.create_product(&admin, &basic_params(&env, &usdc));
     let policy_id = pe.buy_policy(
-        &user, &prod_id, &500_0000000i128, &30u32, &symbol_short!("kis2606"), &usdc,
+        &user,
+        &prod_id,
+        &500_0000000i128,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &usdc,
     );
 
     pe.transfer_policy(&user, &to, &policy_id);
@@ -487,7 +510,12 @@ fn transfer_policy_rejects_non_owner() {
     let to = Address::generate(&env);
     let prod_id = pe.create_product(&admin, &basic_params(&env, &usdc));
     let policy_id = pe.buy_policy(
-        &user, &prod_id, &500_0000000i128, &30u32, &symbol_short!("kis2606"), &usdc,
+        &user,
+        &prod_id,
+        &500_0000000i128,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &usdc,
     );
     pe.transfer_policy(&stranger, &to, &policy_id);
 }
@@ -499,7 +527,12 @@ fn transfer_policy_rejects_cancelled_policy() {
     let to = Address::generate(&env);
     let prod_id = pe.create_product(&admin, &basic_params(&env, &usdc));
     let policy_id = pe.buy_policy(
-        &user, &prod_id, &500_0000000i128, &30u32, &symbol_short!("kis2606"), &usdc,
+        &user,
+        &prod_id,
+        &500_0000000i128,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &usdc,
     );
     pe.cancel_policy(&user, &policy_id, &soroban_sdk::Bytes::new(&env));
     pe.transfer_policy(&user, &to, &policy_id);
@@ -592,7 +625,8 @@ fn accept_admin_rejected_one_second_before_timelock() {
     let (env, pe, admin, _oracle, _user, _) = setup();
     let new_admin = Address::generate(&env);
     pe.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK - 1);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK - 1);
     pe.accept_admin(&new_admin);
 }
 
@@ -601,7 +635,8 @@ fn accept_admin_succeeds_exactly_at_and_after_timelock() {
     let (env, pe, admin, _oracle, _user, _) = setup();
     let new_admin = Address::generate(&env);
     pe.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK);
     pe.accept_admin(&new_admin);
     assert_eq!(pe.get_admin(), new_admin);
     assert_eq!(pe.get_pending_admin_since(), 0);
@@ -612,7 +647,8 @@ fn accept_admin_succeeds_after_timelock() {
     let (env, pe, admin, _oracle, _user, _) = setup();
     let new_admin = Address::generate(&env);
     pe.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK + 1);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK + 1);
     pe.accept_admin(&new_admin);
     assert_eq!(pe.get_admin(), new_admin);
     assert_eq!(pe.get_pending_admin_since(), 0);

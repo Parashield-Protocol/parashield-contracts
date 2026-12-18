@@ -26,7 +26,6 @@ fn weather() -> Symbol {
 }
 
 struct Fixture {
-    env: Env,
     admin: Address,
     oracle: Address,
     client: OracleVerifierClient<'static>,
@@ -43,7 +42,9 @@ fn fixture(stake: i128) -> Fixture {
     client.initialize(&admin);
 
     let token_admin = Address::generate(&env);
-    let token_addr = env.register_stellar_asset_contract_v2(token_admin).address();
+    let token_addr = env
+        .register_stellar_asset_contract_v2(token_admin)
+        .address();
     client.set_stake_token(&admin, &token_addr);
 
     let treasury = Address::generate(&env);
@@ -54,7 +55,11 @@ fn fixture(stake: i128) -> Fixture {
     client.add_oracle(&admin, &oracle, &weather(), &50u32);
     client.stake(&oracle, &weather(), &stake);
 
-    Fixture { env, admin, oracle, client }
+    Fixture {
+        admin,
+        oracle,
+        client,
+    }
 }
 
 const STAKES: [i128; 6] = [1, 3, 7, 999_999, 1_000_000, 3_333_333];
@@ -64,17 +69,37 @@ fn slash_conserves_stake_for_boundary_amounts() {
     for &stake in STAKES.iter() {
         // Amounts below, at, and above the stake, plus a large overshoot.
         let requests = [1, stake - 1, stake, stake + 1, stake.saturating_mul(2)];
-        for &request in requests.iter().filter(|r| *r > 0) {
+        for &request in requests.iter().filter(|r| **r > 0) {
             let f = fixture(stake);
-            f.client.slash_oracle(&f.admin, &f.oracle, &weather(), &request, &symbol_short!("bad"));
+            f.client.slash_oracle(
+                &f.admin,
+                &f.oracle,
+                &weather(),
+                &request,
+                &symbol_short!("bad"),
+            );
 
             let remaining = f.client.get_oracle_stake(&weather(), &f.oracle);
             let slashed = request.min(stake);
 
-            assert_eq!(remaining, stake - slashed, "stake={stake} request={request}");
-            assert_eq!(remaining + slashed, stake, "conservation stake={stake} request={request}");
-            assert!(remaining >= 0, "stake went negative stake={stake} request={request}");
-            assert!(slashed <= request, "slashed more than requested stake={stake} request={request}");
+            assert_eq!(
+                remaining,
+                stake - slashed,
+                "stake={stake} request={request}"
+            );
+            assert_eq!(
+                remaining + slashed,
+                stake,
+                "conservation stake={stake} request={request}"
+            );
+            assert!(
+                remaining >= 0,
+                "stake went negative stake={stake} request={request}"
+            );
+            assert!(
+                slashed <= request,
+                "slashed more than requested stake={stake} request={request}"
+            );
         }
     }
 }
@@ -92,7 +117,13 @@ fn repeated_slashes_never_create_or_lose_value() {
                 break;
             }
             let amount = step.min(before);
-            f.client.slash_oracle(&f.admin, &f.oracle, &weather(), &amount, &symbol_short!("bad"));
+            f.client.slash_oracle(
+                &f.admin,
+                &f.oracle,
+                &weather(),
+                &amount,
+                &symbol_short!("bad"),
+            );
             let after = f.client.get_oracle_stake(&weather(), &f.oracle);
             assert_eq!(before - after, amount, "stake={stake} step={step}");
             total_slashed += amount;
@@ -106,12 +137,14 @@ fn repeated_slashes_never_create_or_lose_value() {
 #[should_panic]
 fn zero_slash_is_rejected_and_stake_is_untouched() {
     let f = fixture(1_000);
-    f.client.slash_oracle(&f.admin, &f.oracle, &weather(), &0, &symbol_short!("bad"));
+    f.client
+        .slash_oracle(&f.admin, &f.oracle, &weather(), &0, &symbol_short!("bad"));
 }
 
 #[test]
 #[should_panic]
 fn negative_slash_is_rejected() {
     let f = fixture(1_000);
-    f.client.slash_oracle(&f.admin, &f.oracle, &weather(), &-1, &symbol_short!("bad"));
+    f.client
+        .slash_oracle(&f.admin, &f.oracle, &weather(), &-1, &symbol_short!("bad"));
 }

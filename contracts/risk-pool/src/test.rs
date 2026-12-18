@@ -3,13 +3,12 @@
 
 extern crate std;
 
-use parashield_common::ZERO_ADDRESS;
 use soroban_sdk::{
     testutils::{Address as _, Ledger},
     token, Address, Env, String as SorobanString, Symbol,
 };
 
-use crate::{RiskPool, RiskPoolClient, StorageKey, MIN_DEPOSIT, MIN_SHARES};
+use crate::{Error, RiskPool, RiskPoolClient, StorageKey, MIN_DEPOSIT, MIN_SHARES};
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -208,20 +207,20 @@ fn first_deposit_mints_one_to_one_shares() {
 #[test]
 fn test_first_depositor_inflation_attack_mitigated() {
     let (env, pool, _, usdc_id, _, lp1) = setup();
-    
+
     // Attacker deposits minimal amount to mint first shares
     let min_deposit = 1_000_000i128; // 0.1 USDC (MIN_DEPOSIT is 1M stroops)
     pool.deposit(&lp1, &min_deposit, &0i128, &false);
-    
+
     // Attacker donates a large amount to the pool directly (bypassing deposit)
     let attacker_donation = 10_000_000_000i128;
     token::Client::new(&env, &usdc_id).transfer(&lp1, &pool.address, &attacker_donation);
-    
+
     // Legitimate second depositor deposits
     let lp2 = Address::generate(&env);
     soroban_sdk::token::StellarAssetClient::new(&env, &usdc_id).mint(&lp2, &100_000_000i128);
     let lp2_shares = pool.deposit(&lp2, &min_deposit, &0i128, &false);
-    
+
     // They should receive a fair, non-manipulated share amount
     assert!(lp2_shares > 0, "Second depositor must receive shares");
 }
@@ -509,23 +508,29 @@ fn double_release_fails() {
 
 #[test]
 fn release_for_claim_is_single_shot_and_blocks_expiry_release() {
-    let (_, pool, _, admin, _, lp1) = setup();
+    let (env, pool, _, admin, _, lp1) = setup();
     pool.deposit(&lp1, &200_0000000i128, &0i128, &false);
     pool.lock_for_policy(&admin, &77u128, &60_0000000i128);
     assert_eq!(pool.get_stats().total_locked, 60_0000000i128);
 
     pool.release_for_claim(&admin, &77u128);
     assert_eq!(pool.get_stats().total_locked, 0);
-    assert!(pool.get_lock(&77u128).released);
+    let lock: crate::CapitalLock = env.as_contract(&pool.address, || {
+        env.storage()
+            .persistent()
+            .get(&StorageKey::Lock(77))
+            .unwrap()
+    });
+    assert!(lock.released);
 
     // Second release_for_claim and any follow-up release_for_expiry are both rejected.
     assert_eq!(
         pool.try_release_for_claim(&admin, &77u128),
-        Err(Ok(Error::AlreadyReleased))
+        Err(Ok(Error::AlreadyReleased.into()))
     );
     assert_eq!(
         pool.try_release_for_expiry(&admin, &77u128),
-        Err(Ok(Error::AlreadyReleased))
+        Err(Ok(Error::AlreadyReleased.into()))
     );
     assert_eq!(pool.get_stats().total_locked, 0);
 }
@@ -758,7 +763,7 @@ fn non_admin_cannot_release_for_expiry() {
 #[test]
 fn test_get_lp_list_pagination() {
     let (env, pool, usdc_id, _admin, _, _lp1) = setup();
-    env.budget().reset_unlimited();
+    env.cost_estimate().budget().reset_unlimited();
 
     let usdc_client = token::StellarAssetClient::new(&env, &usdc_id);
     for _ in 0..200 {
@@ -828,8 +833,12 @@ fn test_issue_493_deposit_zero_shares_panics() {
     // Directly set total_deposited and total_shares representing a pool with large deposited balance:
     // e.g. total_deposited = 10^15 (MAX_TOTAL_DEPOSITED) and total_shares = 100
     env.as_contract(&pool.address, || {
-        env.storage().instance().set(&StorageKey::TotalDeposited, &500_000_000_000_000i128);
-        env.storage().instance().set(&StorageKey::TotalShares, &100i128);
+        env.storage()
+            .instance()
+            .set(&StorageKey::TotalDeposited, &500_000_000_000_000i128);
+        env.storage()
+            .instance()
+            .set(&StorageKey::TotalShares, &100i128);
     });
 
     // LP2 deposits MIN_DEPOSIT (1_000_000 stroops = 0.1 USDC).
@@ -871,7 +880,6 @@ fn test_issue_493_deposit_slippage_protection_panics() {
     pool.deposit(&lp2, &100_0000000i128, &i128::MAX, &false);
 }
 
-
 // ── The admin may not be an LP (issue #568) ───────────────────────────────────
 
 /// LP principal is the pool's solvency backstop, and the admin also sets
@@ -896,8 +904,7 @@ fn admin_cannot_deposit_as_lp() {
 fn rejected_admin_deposit_writes_nothing() {
     let (env, pool, usdc_id, admin, _treasury, lp1) = setup();
     token::StellarAssetClient::new(&env, &usdc_id).mint(&admin, &1000_0000000i128);
-    let admin_balance_before =
-        token::Client::new(&env, &usdc_id).balance(&admin);
+    let admin_balance_before = token::Client::new(&env, &usdc_id).balance(&admin);
     let shares_before = pool.get_stats().total_shares;
 
     assert!(pool
@@ -924,7 +931,7 @@ fn rejected_admin_deposit_writes_nothing() {
 #[test]
 #[should_panic(expected = "Error(Contract, #44)")]
 fn admin_cannot_receive_a_position_by_transfer() {
-    let (env, pool, _usdc_id, admin, _treasury, lp1) = setup();
+    let (_env, pool, _usdc_id, admin, _treasury, lp1) = setup();
     let shares = pool.deposit(&lp1, &1000_0000000i128, &0i128, &false);
 
     pool.transfer_position(&lp1, &admin, &(shares / 2));
@@ -1086,16 +1093,20 @@ fn test_emergency_withdraw_overflow_case_rejected() {
     let deposit_amt = 100_0000000i128;
     let shares = pool.deposit(&lp1, &deposit_amt, &0i128, &false);
 
-    // Artificially inject accumulated_yield = i128::MAX into LP position
+    // Inject a yield debt that makes the settled yield ~i128::MAX, so adding
+    // the principal overflows
     env.as_contract(&pool.address, || {
         let lp_key = StorageKey::LpPosition(lp1.clone());
         let mut pos: crate::LpPosition = env.storage().persistent().get(&lp_key).unwrap();
-        pos.accumulated_yield = i128::MAX;
+        pos.yield_debt = -(i128::MAX - 1);
         env.storage().persistent().set(&lp_key, &pos);
     });
 
     let res = pool.try_emergency_withdraw(&lp1, &admin, &shares);
-    assert!(res.is_err(), "emergency_withdraw with overflowing total payout must fail");
+    assert!(
+        res.is_err(),
+        "emergency_withdraw with overflowing total payout must fail"
+    );
 
     // State remains untouched
     let pos_after = pool.get_position(&lp1).unwrap();
@@ -1115,7 +1126,10 @@ fn test_emergency_withdraw_failed_token_transfer_leaves_no_state_change() {
     });
 
     let res = pool.try_emergency_withdraw(&lp1, &admin, &shares);
-    assert!(res.is_err(), "emergency_withdraw with drained balance must fail");
+    assert!(
+        res.is_err(),
+        "emergency_withdraw with drained balance must fail"
+    );
 
     // State is rolled back
     let pos = pool.get_position(&lp1).unwrap();
@@ -1126,7 +1140,9 @@ fn test_emergency_withdraw_failed_token_transfer_leaves_no_state_change() {
 // ── Issue #897: read-only token probe in initialize ──────────────────────────
 
 mod mock_tokens {
-    use soroban_sdk::{contract, contracterror, contractimpl, Address, Env};
+    // `#[contractimpl]` generates module-level items named after each function,
+    // so mocks sharing a function name each need their own module.
+    use soroban_sdk::contracterror;
 
     #[contracterror]
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1136,47 +1152,69 @@ mod mock_tokens {
         BalanceFailed = 2,
     }
 
-    #[contract]
-    pub struct MockTokenNoZeroTransfer;
+    pub use no_zero_transfer::MockTokenNoZeroTransfer;
+    mod no_zero_transfer {
+        use super::MockErr;
+        use soroban_sdk::{contract, contractimpl, Address, Env};
 
-    #[contractimpl]
-    impl MockTokenNoZeroTransfer {
-        pub fn balance(_env: Env, _id: Address) -> i128 {
-            0
-        }
+        #[contract]
+        pub struct MockTokenNoZeroTransfer;
 
-        pub fn transfer(env: Env, _from: Address, _to: Address, _amount: i128) {
-            soroban_sdk::panic_with_error!(&env, MockErr::TransferDisabled);
-        }
-    }
+        #[contractimpl]
+        impl MockTokenNoZeroTransfer {
+            pub fn balance(_env: Env, _id: Address) -> i128 {
+                0
+            }
 
-    #[contract]
-    pub struct MockNoBalance;
-
-    #[contractimpl]
-    impl MockNoBalance {
-        pub fn ping(_env: Env) -> u32 {
-            1
+            pub fn transfer(env: Env, _from: Address, _to: Address, _amount: i128) {
+                soroban_sdk::panic_with_error!(&env, MockErr::TransferDisabled);
+            }
         }
     }
 
-    #[contract]
-    pub struct MockWrongBalanceType;
+    pub use no_balance::MockNoBalance;
+    mod no_balance {
+        use soroban_sdk::{contract, contractimpl, Env};
 
-    #[contractimpl]
-    impl MockWrongBalanceType {
-        pub fn balance(_env: Env, _id: Address) -> bool {
-            true
+        #[contract]
+        pub struct MockNoBalance;
+
+        #[contractimpl]
+        impl MockNoBalance {
+            pub fn ping(_env: Env) -> u32 {
+                1
+            }
         }
     }
 
-    #[contract]
-    pub struct MockFailingBalance;
+    pub use wrong_type::MockWrongBalanceType;
+    mod wrong_type {
+        use soroban_sdk::{contract, contractimpl, Address, Env};
 
-    #[contractimpl]
-    impl MockFailingBalance {
-        pub fn balance(env: Env, _id: Address) -> i128 {
-            soroban_sdk::panic_with_error!(&env, MockErr::BalanceFailed);
+        #[contract]
+        pub struct MockWrongBalanceType;
+
+        #[contractimpl]
+        impl MockWrongBalanceType {
+            pub fn balance(_env: Env, _id: Address) -> bool {
+                true
+            }
+        }
+    }
+
+    pub use failing_balance::MockFailingBalance;
+    mod failing_balance {
+        use super::MockErr;
+        use soroban_sdk::{contract, contractimpl, Address, Env};
+
+        #[contract]
+        pub struct MockFailingBalance;
+
+        #[contractimpl]
+        impl MockFailingBalance {
+            pub fn balance(env: Env, _id: Address) -> i128 {
+                soroban_sdk::panic_with_error!(&env, MockErr::BalanceFailed);
+            }
         }
     }
 }
@@ -1188,7 +1226,9 @@ fn test_initialize_succeeds_when_token_panics_on_zero_transfer() {
 
     let admin = Address::generate(&env);
     let treasury = Address::generate(&env);
-    let backstop = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let backstop = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
     let policy_engine = Address::generate(&env);
     let claims_processor = Address::generate(&env);
     let token_id = env.register(mock_tokens::MockTokenNoZeroTransfer, ());
@@ -1215,7 +1255,9 @@ fn test_initialize_rejects_invalid_token_contracts_and_accounts() {
 
     let admin = Address::generate(&env);
     let treasury = Address::generate(&env);
-    let backstop = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let backstop = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
     let policy_engine = Address::generate(&env);
     let claims_processor = Address::generate(&env);
 
@@ -1224,7 +1266,12 @@ fn test_initialize_rejects_invalid_token_contracts_and_accounts() {
     let failing_balance_id = env.register(mock_tokens::MockFailingBalance, ());
     let non_contract_account = Address::generate(&env);
 
-    for bad_token in [no_balance_id, wrong_type_id, failing_balance_id, non_contract_account] {
+    for bad_token in [
+        no_balance_id,
+        wrong_type_id,
+        failing_balance_id,
+        non_contract_account,
+    ] {
         let pool_id = env.register(RiskPool, ());
         let pool = RiskPoolClient::new(&env, &pool_id);
         let res = pool.try_initialize(
@@ -1236,6 +1283,6 @@ fn test_initialize_rejects_invalid_token_contracts_and_accounts() {
             &policy_engine,
             &claims_processor,
         );
-        assert_eq!(res, Err(Ok(crate::Error::InvalidToken)));
+        assert_eq!(res, Err(Ok(crate::Error::InvalidToken.into())));
     }
 }

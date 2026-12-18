@@ -48,7 +48,7 @@ test-dao:
 
 ## Run Clippy linter
 lint:
-	cd contracts && cargo clippy --all-targets -- -D warnings -A clippy::duplicated_attributes
+	cd contracts && cargo clippy --workspace --all-targets -- -D warnings
 
 ## Format Rust source
 fmt:

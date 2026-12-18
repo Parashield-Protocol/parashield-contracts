@@ -1,3 +1,4 @@
+#![allow(clippy::inconsistent_digit_grouping)]
 //! Advanced oracle-verifier tests: multi-oracle median, confidence weighting,
 //! oracle deactivation, and odd/even count median edge cases.
 
@@ -29,8 +30,8 @@ fn setup() -> (Env, Address, Address) {
 fn wt() -> soroban_sdk::Symbol {
     symbol_short!("weather")
 }
-fn kk() -> soroban_sdk::Symbol {
-    symbol_short!("kis2606")
+fn kk(env: &Env) -> String {
+    String::from_str(env, "kis2606")
 }
 
 #[test]
@@ -46,11 +47,11 @@ fn three_oracle_median_is_middle_value() {
 
     // Pin environment clock to t=1 so payload timestamps of 1 are valid
     env.ledger().set_timestamp(1);
-    c.submit_data(&o1, &wt(), &kk(), &10_000_000i128, &90u32, &1u64);
-    c.submit_data(&o2, &wt(), &kk(), &30_000_000i128, &90u32, &1u64);
-    c.submit_data(&o3, &wt(), &kk(), &20_000_000i128, &90u32, &1u64);
+    c.submit_data(&o1, &wt(), &kk(&env), &10_000_000i128, &90u32, &1u64);
+    c.submit_data(&o2, &wt(), &kk(&env), &30_000_000i128, &90u32, &1u64);
+    c.submit_data(&o3, &wt(), &kk(&env), &20_000_000i128, &90u32, &1u64);
 
-    let agg = c.get_aggregated(&wt(), &kk());
+    let agg = c.get_aggregated(&wt(), &kk(&env));
     // sorted: [10, 20, 30] → middle = 20
     assert_eq!(agg.median_value, 20_000_000i128);
 }
@@ -68,7 +69,7 @@ fn deactivated_oracle_cannot_submit() {
 
     // Pin environment clock to t=1 so payload timestamp of 1 bypasses time-check
     env.ledger().set_timestamp(1);
-    c.submit_data(&oracle, &wt(), &kk(), &10_000_000i128, &90u32, &1u64);
+    c.submit_data(&oracle, &wt(), &kk(&env), &10_000_000i128, &90u32, &1u64);
 }
 
 #[test]
@@ -80,17 +81,17 @@ fn overwrite_submission_updates_value() {
 
     // Sync environment clock to match sequential incoming historical entries
     env.ledger().set_timestamp(100);
-    c.submit_data(&oracle, &wt(), &kk(), &10_000_000i128, &90u32, &100u64);
+    c.submit_data(&oracle, &wt(), &kk(&env), &10_000_000i128, &90u32, &100u64);
 
     env.ledger().set_timestamp(200);
-    c.submit_data(&oracle, &wt(), &kk(), &25_000_000i128, &95u32, &200u64);
+    c.submit_data(&oracle, &wt(), &kk(&env), &25_000_000i128, &95u32, &200u64);
 
-    let dp = c.get_data(&wt(), &kk());
+    let dp = c.get_data(&wt(), &kk(&env));
     assert_eq!(dp.value, 25_000_000i128);
     assert_eq!(dp.confidence, 95u32);
 
     // only one submission in the list (overwrite, not append)
-    let agg = c.get_aggregated(&wt(), &kk());
+    let agg = c.get_aggregated(&wt(), &kk(&env));
     assert_eq!(agg.oracle_count, 1);
 }
 
@@ -105,12 +106,12 @@ fn even_count_median_is_average_of_middle_two() {
 
     // Track the ledger clock with sequential entry frames
     env.ledger().set_timestamp(1);
-    c.submit_data(&o1, &wt(), &kk(), &10_000_000i128, &90u32, &1u64);
+    c.submit_data(&o1, &wt(), &kk(&env), &10_000_000i128, &90u32, &1u64);
 
     env.ledger().set_timestamp(2);
-    c.submit_data(&o2, &wt(), &kk(), &30_000_000i128, &80u32, &2u64);
+    c.submit_data(&o2, &wt(), &kk(&env), &30_000_000i128, &80u32, &2u64);
 
-    let agg = c.get_aggregated(&wt(), &kk());
+    let agg = c.get_aggregated(&wt(), &kk(&env));
     assert_eq!(agg.median_value, 20_000_000i128);
 }
 
@@ -125,12 +126,12 @@ fn test_weighted_median() {
 
     // Align clocks sequentially
     env.ledger().set_timestamp(1);
-    c.submit_data(&o1, &wt(), &kk(), &100_000_000i128, &90u32, &1u64);
+    c.submit_data(&o1, &wt(), &kk(&env), &100_000_000i128, &90u32, &1u64);
 
     env.ledger().set_timestamp(2);
-    c.submit_data(&o2, &wt(), &kk(), &50_000_000i128, &90u32, &2u64);
+    c.submit_data(&o2, &wt(), &kk(&env), &50_000_000i128, &90u32, &2u64);
 
-    let agg = c.get_aggregated(&wt(), &kk());
+    let agg = c.get_aggregated(&wt(), &kk(&env));
     assert_eq!(agg.median_value, 100_000_000i128);
 }
 
@@ -142,16 +143,16 @@ fn verify_trigger_greater_than() {
     c.add_oracle(&admin, &oracle, &wt(), &90u32);
 
     env.ledger().set_timestamp(1);
-    c.submit_data(&oracle, &wt(), &kk(), &80_000_000i128, &90u32, &1u64);
+    c.submit_data(&oracle, &wt(), &kk(&env), &80_000_000i128, &90u32, &1u64);
 
     let condition = TriggerCondition {
         data_type: wt(),
-        key: kk(),
+        key: kk(&env),
         threshold: 50_000_000i128,
         comparison: TriggerComparison::GreaterThan,
         tolerance: 0i128,
     };
-    assert!(c.verify_trigger(&wt(), &kk(), &condition));
+    assert!(c.verify_trigger(&wt(), &kk(&env), &condition));
 }
 
 #[test]
@@ -167,19 +168,19 @@ fn verify_trigger_equal_with_tolerance_success() {
     c.add_oracle(&admin, &o3, &wt(), &50u32);
 
     env.ledger().set_timestamp(1);
-    c.submit_data(&o1, &wt(), &kk(), &499_000_000i128, &90u32, &1u64);
-    c.submit_data(&o2, &wt(), &kk(), &501_000_000i128, &90u32, &1u64);
-    c.submit_data(&o3, &wt(), &kk(), &500_500_000i128, &90u32, &1u64);
+    c.submit_data(&o1, &wt(), &kk(&env), &499_000_000i128, &90u32, &1u64);
+    c.submit_data(&o2, &wt(), &kk(&env), &501_000_000i128, &90u32, &1u64);
+    c.submit_data(&o3, &wt(), &kk(&env), &500_500_000i128, &90u32, &1u64);
 
     let condition = TriggerCondition {
         data_type: wt(),
-        key: kk(),
+        key: kk(&env),
         comparison: TriggerComparison::EqualWithTolerance,
         threshold: 500_000_000i128,
         tolerance: 1_000_000i128,
     };
 
-    assert!(c.verify_trigger(&wt(), &kk(), &condition));
+    assert!(c.verify_trigger(&wt(), &kk(&env), &condition));
 }
 
 #[test]
@@ -190,17 +191,17 @@ fn verify_trigger_equal_with_tolerance_failure_outside_range() {
     c.add_oracle(&admin, &o1, &wt(), &50u32);
 
     env.ledger().set_timestamp(1);
-    c.submit_data(&o1, &wt(), &kk(), &502_000_000i128, &90u32, &1u64);
+    c.submit_data(&o1, &wt(), &kk(&env), &502_000_000i128, &90u32, &1u64);
 
     let condition = TriggerCondition {
         data_type: wt(),
-        key: kk(),
+        key: kk(&env),
         comparison: TriggerComparison::EqualWithTolerance,
         threshold: 500_000_000i128,
         tolerance: 1_000_000i128,
     };
 
-    assert!(!c.verify_trigger(&wt(), &kk(), &condition));
+    assert!(!c.verify_trigger(&wt(), &kk(&env), &condition));
 }
 
 // ── Issue #261: zero-division guard when total_votes / total_weight == 0 ────
@@ -219,12 +220,12 @@ fn test_verify_trigger_panics_when_no_submissions() {
     // total_weight == 0, n == 0 → must not divide by zero.
     let condition = TriggerCondition {
         data_type: wt(),
-        key: kk(),
+        key: kk(&env),
         threshold: 50_000_000i128,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
     };
-    c.verify_trigger(&wt(), &kk(), &condition);
+    c.verify_trigger(&wt(), &kk(&env), &condition);
 }
 
 /// get_aggregated must also panic with NoDataAvailable when there are zero
@@ -239,7 +240,7 @@ fn test_get_aggregated_panics_when_no_submissions() {
     c.add_oracle(&admin, &oracle, &wt(), &80u32);
 
     // No data submitted → total_weight == 0.
-    c.get_aggregated(&wt(), &kk());
+    c.get_aggregated(&wt(), &kk(&env));
 }
 
 /// When all registered oracles are deactivated after submitting data, the
@@ -254,7 +255,7 @@ fn test_verify_trigger_panics_when_all_oracles_deactivated() {
     c.add_oracle(&admin, &oracle, &wt(), &90u32);
 
     env.ledger().set_timestamp(1);
-    c.submit_data(&oracle, &wt(), &kk(), &30_000_000i128, &90u32, &1u64);
+    c.submit_data(&oracle, &wt(), &kk(&env), &30_000_000i128, &90u32, &1u64);
 
     // Deactivate the only oracle — its submission remains, but total_weight
     // drops to 0 because the oracle is no longer active.
@@ -262,12 +263,12 @@ fn test_verify_trigger_panics_when_all_oracles_deactivated() {
 
     let condition = TriggerCondition {
         data_type: wt(),
-        key: kk(),
+        key: kk(&env),
         threshold: 50_000_000i128,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
     };
-    c.verify_trigger(&wt(), &kk(), &condition);
+    c.verify_trigger(&wt(), &kk(&env), &condition);
 }
 
 // ── #356: admin transfer timelock ────────────────────────────────────────────
@@ -289,7 +290,8 @@ fn accept_admin_rejected_one_second_before_timelock() {
     let c = OracleVerifierClient::new(&env, &cid);
     let new_admin = Address::generate(&env);
     c.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK - 1);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK - 1);
     c.accept_admin(&new_admin);
 }
 
@@ -299,7 +301,8 @@ fn accept_admin_succeeds_exactly_at_and_after_timelock() {
     let c = OracleVerifierClient::new(&env, &cid);
     let new_admin = Address::generate(&env);
     c.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK);
     c.accept_admin(&new_admin);
     assert_eq!(c.get_admin(), new_admin);
     assert_eq!(c.get_pending_admin_since(), 0);
@@ -311,7 +314,8 @@ fn accept_admin_succeeds_after_timelock() {
     let c = OracleVerifierClient::new(&env, &cid);
     let new_admin = Address::generate(&env);
     c.propose_new_admin(&admin, &new_admin);
-    env.ledger().with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK + 1);
+    env.ledger()
+        .with_mut(|l| l.timestamp += parashield_common::ADMIN_TRANSFER_TIMELOCK + 1);
     c.accept_admin(&new_admin);
     assert_eq!(c.get_admin(), new_admin);
     assert_eq!(c.get_pending_admin_since(), 0);
@@ -324,7 +328,7 @@ fn accept_admin_succeeds_after_timelock() {
 /// argument limit.
 struct BulkSubmission<'a> {
     data_type: Symbol,
-    key: Symbol,
+    key: String,
     /// One `(value, weight)` pair per oracle to register.
     readings: &'a [(i128, u32)],
     timestamp: u64,
@@ -403,7 +407,7 @@ fn test_per_type_age_makes_data_stale_before_global_would() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(30_000_000, 100)],
             timestamp: now,
         },
@@ -411,11 +415,11 @@ fn test_per_type_age_makes_data_stale_before_global_would() {
 
     // Still fresh under the global week-long window.
     env.ledger().set_timestamp(now + 3_600);
-    assert!(client.check_freshness(&wt(), &kk()).is_fresh);
+    assert!(client.check_freshness(&wt(), &kk(&env)).is_fresh);
 
     // Tighten just this data type to 10 minutes — the same point is now stale.
     client.set_data_type_max_age(&admin, &wt(), &600u64);
-    let report = client.check_freshness(&wt(), &kk());
+    let report = client.check_freshness(&wt(), &kk(&env));
     assert!(!report.is_fresh);
     assert_eq!(report.fresh_count, 0);
     assert_eq!(report.total_count, 1);
@@ -435,14 +439,14 @@ fn test_check_freshness_reports_ages_without_panicking() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(30_000_000, 100)],
             timestamp: now,
         },
     );
 
     env.ledger().set_timestamp(now + 100);
-    let report = client.check_freshness(&wt(), &kk());
+    let report = client.check_freshness(&wt(), &kk(&env));
 
     assert!(report.is_fresh);
     assert_eq!(report.newest_age, 100);
@@ -457,7 +461,7 @@ fn test_check_freshness_on_unknown_key_returns_not_fresh() {
 
     // Every other read path panics here. This one answers, so a caller can
     // decide whether to evaluate rather than losing the transaction.
-    let report = client.check_freshness(&wt(), &kk());
+    let report = client.check_freshness(&wt(), &kk(&env));
 
     assert!(!report.is_fresh);
     assert_eq!(report.total_count, 0);
@@ -478,7 +482,7 @@ fn test_stale_data_is_excluded_from_verification() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(30_000_000, 100)],
             timestamp: now,
         },
@@ -486,18 +490,18 @@ fn test_stale_data_is_excluded_from_verification() {
 
     let condition = TriggerCondition {
         data_type: wt(),
-        key: kk(),
+        key: kk(&env),
         threshold: 50_000_000,
         comparison: TriggerComparison::LessThan,
         tolerance: 0,
     };
 
     // Fresh: the trigger evaluates.
-    assert!(client.verify_trigger(&wt(), &kk(), &condition));
+    assert!(client.verify_trigger(&wt(), &kk(&env), &condition));
 
     // Past the per-type window, the only submission no longer counts.
     env.ledger().set_timestamp(now + 601);
-    assert!(!client.check_freshness(&wt(), &kk()).is_fresh);
+    assert!(!client.check_freshness(&wt(), &kk(&env)).is_fresh);
 }
 
 // ── Aggregation methods (issue #375) ─────────────────────────────────────────
@@ -526,17 +530,17 @@ fn test_weighted_average_differs_from_median() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(10_000_000, 100), (20_000_000, 100), (300_000_000, 100)],
             timestamp: now,
         },
     );
 
-    let median = client.get_aggregated(&wt(), &kk()).median_value;
+    let median = client.get_aggregated(&wt(), &kk(&env)).median_value;
     assert_eq!(median, 20_000_000, "median ignores the outlier");
 
     client.set_aggregation_method(&admin, &wt(), &AggregationMethod::WeightedAverage);
-    let avg = client.get_aggregated(&wt(), &kk()).median_value;
+    let avg = client.get_aggregated(&wt(), &kk(&env)).median_value;
 
     // (10 + 20 + 300) / 3 = 110
     assert_eq!(avg, 110_000_000, "the average is dragged by the outlier");
@@ -555,14 +559,14 @@ fn test_weighted_average_respects_oracle_weight() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(30_000_000, 75), (60_000_000, 25)],
             timestamp: now,
         },
     );
 
     client.set_aggregation_method(&admin, &wt(), &AggregationMethod::WeightedAverage);
-    let avg = client.get_aggregated(&wt(), &kk()).median_value;
+    let avg = client.get_aggregated(&wt(), &kk(&env)).median_value;
 
     // (30 * 75 + 60 * 25) / 100 = 37.5
     assert_eq!(avg, 37_500_000);
@@ -580,14 +584,14 @@ fn test_mean_ignores_weights() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(30_000_000, 99), (60_000_000, 1)],
             timestamp: now,
         },
     );
 
     client.set_aggregation_method(&admin, &wt(), &AggregationMethod::Mean);
-    let mean = client.get_aggregated(&wt(), &kk()).median_value;
+    let mean = client.get_aggregated(&wt(), &kk(&env)).median_value;
 
     // Weights are lopsided but ignored: (30 + 60) / 2 = 45
     assert_eq!(mean, 45_000_000);
@@ -601,7 +605,10 @@ fn test_aggregation_method_is_per_data_type() {
     let flight = Symbol::new(&env, "flight");
     client.set_aggregation_method(&admin, &flight, &AggregationMethod::Mean);
 
-    assert_eq!(client.get_aggregation_method(&flight), AggregationMethod::Mean);
+    assert_eq!(
+        client.get_aggregation_method(&flight),
+        AggregationMethod::Mean
+    );
     assert_eq!(
         client.get_aggregation_method(&wt()),
         AggregationMethod::WeightedMedian,
@@ -621,7 +628,7 @@ fn test_aggregation_method_changes_trigger_outcome() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(10_000_000, 100), (20_000_000, 100), (300_000_000, 100)],
             timestamp: now,
         },
@@ -630,20 +637,20 @@ fn test_aggregation_method_changes_trigger_outcome() {
     // Threshold sits between the median (20) and the mean (110).
     let condition = TriggerCondition {
         data_type: wt(),
-        key: kk(),
+        key: kk(&env),
         threshold: 50_000_000,
         comparison: TriggerComparison::LessThan,
         tolerance: 0,
     };
 
     assert!(
-        client.verify_trigger(&wt(), &kk(), &condition),
+        client.verify_trigger(&wt(), &kk(&env), &condition),
         "median 20 < 50"
     );
 
     client.set_aggregation_method(&admin, &wt(), &AggregationMethod::WeightedAverage);
     assert!(
-        !client.verify_trigger(&wt(), &kk(), &condition),
+        !client.verify_trigger(&wt(), &kk(&env), &condition),
         "average 110 is not < 50"
     );
 }
@@ -663,15 +670,15 @@ fn test_time_weighted_average_weights_longer_held_values_more() {
     // o1's reading holds for 800s before o2 supersedes it; o2's reading
     // then holds for only 200s before "now".
     let t0 = env.ledger().timestamp();
-    client.submit_data(&o1, &wt(), &kk(), &10_000_000, &90u32, &t0);
+    client.submit_data(&o1, &wt(), &kk(&env), &10_000_000, &90u32, &t0);
 
     env.ledger().set_timestamp(t0 + 800);
-    client.submit_data(&o2, &wt(), &kk(), &110_000_000, &90u32, &(t0 + 800));
+    client.submit_data(&o2, &wt(), &kk(&env), &110_000_000, &90u32, &(t0 + 800));
 
     env.ledger().set_timestamp(t0 + 1000);
 
     client.set_aggregation_method(&admin, &wt(), &AggregationMethod::TimeWeightedAverage);
-    let twa = client.get_aggregated(&wt(), &kk()).median_value;
+    let twa = client.get_aggregated(&wt(), &kk(&env)).median_value;
 
     // (10 * 800 + 110 * 200) / 1000 = 30
     assert_eq!(twa, 30_000_000);
@@ -679,8 +686,11 @@ fn test_time_weighted_average_weights_longer_held_values_more() {
     // A plain mean treats both snapshots as equally significant regardless
     // of how long each one held, so it lands far higher.
     client.set_aggregation_method(&admin, &wt(), &AggregationMethod::Mean);
-    let mean = client.get_aggregated(&wt(), &kk()).median_value;
-    assert_eq!(mean, 60_000_000, "plain mean ignores how long each value held");
+    let mean = client.get_aggregated(&wt(), &kk(&env)).median_value;
+    assert_eq!(
+        mean, 60_000_000,
+        "plain mean ignores how long each value held"
+    );
 }
 
 #[test]
@@ -694,15 +704,15 @@ fn test_time_weighted_average_respects_oracle_weight() {
     client.add_oracle(&admin, &o2, &wt(), &25u32);
 
     let t0 = env.ledger().timestamp();
-    client.submit_data(&o1, &wt(), &kk(), &10_000_000, &90u32, &t0);
+    client.submit_data(&o1, &wt(), &kk(&env), &10_000_000, &90u32, &t0);
 
     env.ledger().set_timestamp(t0 + 100);
-    client.submit_data(&o2, &wt(), &kk(), &110_000_000, &90u32, &(t0 + 100));
+    client.submit_data(&o2, &wt(), &kk(&env), &110_000_000, &90u32, &(t0 + 100));
 
     env.ledger().set_timestamp(t0 + 200);
 
     client.set_aggregation_method(&admin, &wt(), &AggregationMethod::TimeWeightedAverage);
-    let twa = client.get_aggregated(&wt(), &kk()).median_value;
+    let twa = client.get_aggregated(&wt(), &kk(&env)).median_value;
 
     // Both readings hold for 100s, but o1 carries 3x the weight:
     // (10*100*75 + 110*100*25) / (100*75 + 100*25) = 35
@@ -718,10 +728,13 @@ fn test_time_weighted_average_single_submission_returns_value() {
     client.add_oracle(&admin, &o1, &wt(), &100u32);
 
     let t0 = env.ledger().timestamp();
-    client.submit_data(&o1, &wt(), &kk(), &42_000_000, &90u32, &t0);
+    client.submit_data(&o1, &wt(), &kk(&env), &42_000_000, &90u32, &t0);
 
     client.set_aggregation_method(&admin, &wt(), &AggregationMethod::TimeWeightedAverage);
-    assert_eq!(client.get_aggregated(&wt(), &kk()).median_value, 42_000_000);
+    assert_eq!(
+        client.get_aggregated(&wt(), &kk(&env)).median_value,
+        42_000_000
+    );
 }
 
 #[test]
@@ -735,10 +748,10 @@ fn test_time_weighted_average_used_by_verify_trigger() {
     client.add_oracle(&admin, &o2, &wt(), &100u32);
 
     let t0 = env.ledger().timestamp();
-    client.submit_data(&o1, &wt(), &kk(), &10_000_000, &90u32, &t0);
+    client.submit_data(&o1, &wt(), &kk(&env), &10_000_000, &90u32, &t0);
 
     env.ledger().set_timestamp(t0 + 800);
-    client.submit_data(&o2, &wt(), &kk(), &110_000_000, &90u32, &(t0 + 800));
+    client.submit_data(&o2, &wt(), &kk(&env), &110_000_000, &90u32, &(t0 + 800));
 
     env.ledger().set_timestamp(t0 + 1000);
 
@@ -750,12 +763,12 @@ fn test_time_weighted_average_used_by_verify_trigger() {
     // it here so both stay in sync.
     let condition = TriggerCondition {
         data_type: wt(),
-        key: kk(),
+        key: kk(&env),
         threshold: 50_000_000,
         comparison: TriggerComparison::LessThan,
         tolerance: 0,
     };
-    assert!(client.verify_trigger(&wt(), &kk(), &condition));
+    assert!(client.verify_trigger(&wt(), &kk(&env), &condition));
 }
 
 #[test]
@@ -825,11 +838,11 @@ fn mean_without_outlier_filtering_is_skewed_by_one_bad_oracle() {
     let good = 100_0000000i128;
     let bad = 100_000_0000000i128; // 1000x the honest value
     for o in oracles.iter().take(4) {
-        c.submit_data(o, &wt(), &kk(), &good, &90u32, &1u64);
+        c.submit_data(o, &wt(), &kk(&env), &good, &90u32, &1u64);
     }
-    c.submit_data(&oracles[4], &wt(), &kk(), &bad, &90u32, &1u64);
+    c.submit_data(&oracles[4], &wt(), &kk(&env), &bad, &90u32, &1u64);
 
-    let agg = c.get_aggregated(&wt(), &kk());
+    let agg = c.get_aggregated(&wt(), &kk(&env));
     // (4*100 + 100_000) / 5 = 20_080 — nowhere near the honest value of 100.
     assert!(agg.median_value > good * 100);
 }
@@ -842,7 +855,13 @@ fn outlier_filtering_protects_mean_from_one_bad_oracle() {
     let (env, admin, cid) = setup();
     let c = OracleVerifierClient::new(&env, &cid);
     c.set_aggregation_method(&admin, &wt(), &AggregationMethod::Mean);
-    c.set_outlier_config(&admin, &wt(), &true, &DEFAULT_OUTLIER_THRESHOLD_MULTIPLIER_BPS, &DEFAULT_OUTLIER_MIN_SAMPLE_SIZE);
+    c.set_outlier_config(
+        &admin,
+        &wt(),
+        &true,
+        &DEFAULT_OUTLIER_THRESHOLD_MULTIPLIER_BPS,
+        &DEFAULT_OUTLIER_MIN_SAMPLE_SIZE,
+    );
 
     let oracles: std::vec::Vec<Address> = (0..5).map(|_| Address::generate(&env)).collect();
     for o in oracles.iter() {
@@ -853,11 +872,11 @@ fn outlier_filtering_protects_mean_from_one_bad_oracle() {
     let good = 100_0000000i128;
     let bad = 100_000_0000000i128;
     for o in oracles.iter().take(4) {
-        c.submit_data(o, &wt(), &kk(), &good, &90u32, &1u64);
+        c.submit_data(o, &wt(), &kk(&env), &good, &90u32, &1u64);
     }
-    c.submit_data(&oracles[4], &wt(), &kk(), &bad, &90u32, &1u64);
+    c.submit_data(&oracles[4], &wt(), &kk(&env), &bad, &90u32, &1u64);
 
-    let agg = c.get_aggregated(&wt(), &kk());
+    let agg = c.get_aggregated(&wt(), &kk(&env));
     assert_eq!(agg.median_value, good);
 }
 
@@ -870,7 +889,13 @@ fn outlier_filtering_never_drops_below_min_sample_size() {
     let (env, admin, cid) = setup();
     let c = OracleVerifierClient::new(&env, &cid);
     c.set_aggregation_method(&admin, &wt(), &AggregationMethod::Mean);
-    c.set_outlier_config(&admin, &wt(), &true, &DEFAULT_OUTLIER_THRESHOLD_MULTIPLIER_BPS, &4u32);
+    c.set_outlier_config(
+        &admin,
+        &wt(),
+        &true,
+        &DEFAULT_OUTLIER_THRESHOLD_MULTIPLIER_BPS,
+        &4u32,
+    );
 
     let oracles: std::vec::Vec<Address> = (0..4).map(|_| Address::generate(&env)).collect();
     for o in oracles.iter() {
@@ -881,11 +906,11 @@ fn outlier_filtering_never_drops_below_min_sample_size() {
     let good = 100_0000000i128;
     let bad = 100_000_0000000i128;
     for o in oracles.iter().take(3) {
-        c.submit_data(o, &wt(), &kk(), &good, &90u32, &1u64);
+        c.submit_data(o, &wt(), &kk(&env), &good, &90u32, &1u64);
     }
-    c.submit_data(&oracles[3], &wt(), &kk(), &bad, &90u32, &1u64);
+    c.submit_data(&oracles[3], &wt(), &kk(&env), &bad, &90u32, &1u64);
 
-    let agg = c.get_aggregated(&wt(), &kk());
+    let agg = c.get_aggregated(&wt(), &kk(&env));
     // All 4 submissions survive (below the slack needed to trim), so the
     // outlier still drags the mean up.
     assert!(agg.median_value > good * 100);
@@ -935,12 +960,18 @@ fn mean_with_outlier(outlier: i128) -> i128 {
     }
 
     env.ledger().set_timestamp(1);
-    let values = [90_0000000i128, 100_0000000, 100_0000000, 110_0000000, outlier];
+    let values = [
+        90_0000000i128,
+        100_0000000,
+        100_0000000,
+        110_0000000,
+        outlier,
+    ];
     for (o, v) in oracles.iter().zip(values.iter()) {
-        c.submit_data(o, &wt(), &kk(), v, &90u32, &1u64);
+        c.submit_data(o, &wt(), &kk(&env), v, &90u32, &1u64);
     }
 
-    c.get_aggregated(&wt(), &kk()).median_value
+    c.get_aggregated(&wt(), &kk(&env)).median_value
 }
 
 /// A reading exactly 5.0x the MAD from the median sits on the boundary and
@@ -979,13 +1010,13 @@ fn weighted_median_odd_count_heavy_oracle_decides() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(30_000_000, 80), (10_000_000, 10), (20_000_000, 10)],
             timestamp: now,
         },
     );
 
-    assert_eq!(c.get_aggregated(&wt(), &kk()).median_value, 30_000_000);
+    assert_eq!(c.get_aggregated(&wt(), &kk(&env)).median_value, 30_000_000);
 }
 
 /// Even submission count with equal weights: cumulative weight lands exactly on
@@ -1006,7 +1037,7 @@ fn weighted_median_even_count_equal_weights_averages_middle_two() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[
                 (80_000_000, 25),
                 (10_000_000, 25),
@@ -1017,7 +1048,7 @@ fn weighted_median_even_count_equal_weights_averages_middle_two() {
         },
     );
 
-    assert_eq!(c.get_aggregated(&wt(), &kk()).median_value, 30_000_000);
+    assert_eq!(c.get_aggregated(&wt(), &kk(&env)).median_value, 30_000_000);
 }
 
 /// Even submission count with unequal weights hitting exact half vs crossing
@@ -1031,7 +1062,7 @@ fn weighted_median_even_count_unequal_weights_exact_half_and_heavy_cross() {
     // Case 1 (exact half): sorted [(10, 20), (20, 30), (50, 10), (90, 40)]
     // total_weight = 100, half = 50.
     // Cumulative after 20 = 20 + 30 = 50 == half -> (20 + 50) / 2 = 35_000_000.
-    let key1 = symbol_short!("even1");
+    let key1 = String::from_str(&env, "even1");
     submit_from_many(
         &env,
         &c,
@@ -1053,7 +1084,7 @@ fn weighted_median_even_count_unequal_weights_exact_half_and_heavy_cross() {
     // Case 2 (heavy oracle crosses half): sorted [(10, 10), (20, 10), (50, 60), (90, 20)]
     // total_weight = 100, half = 50.
     // Cumulative: 10, 20, 80 (>50) -> 50_000_000.
-    let key2 = symbol_short!("even2");
+    let key2 = String::from_str(&env, "even2");
     submit_from_many(
         &env,
         &c,
@@ -1087,13 +1118,13 @@ fn weighted_median_single_submission_returns_value() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(42_000_000, 50)],
             timestamp: now,
         },
     );
 
-    assert_eq!(c.get_aggregated(&wt(), &kk()).median_value, 42_000_000);
+    assert_eq!(c.get_aggregated(&wt(), &kk(&env)).median_value, 42_000_000);
 }
 
 /// Signed (negative) values are supported and aggregated accurately for both
@@ -1106,7 +1137,7 @@ fn weighted_median_handles_negative_values() {
 
     // Odd count: sorted [-30, -10, 20], equal weights 50 -> total 150, half 75.
     // Cumulative after -30 is 50, after -10 is 100 > 75 -> -10_000_000.
-    let key_odd = symbol_short!("negodd");
+    let key_odd = String::from_str(&env, "negodd");
     submit_from_many(
         &env,
         &c,
@@ -1122,7 +1153,7 @@ fn weighted_median_handles_negative_values() {
 
     // Even count: sorted [-40, -10], equal weights 50 -> total 100, half 50.
     // (-40_000_000 + -10_000_000) / 2 = -25_000_000.
-    let key_even = symbol_short!("negevn");
+    let key_even = String::from_str(&env, "negevn");
     submit_from_many(
         &env,
         &c,
@@ -1156,16 +1187,22 @@ fn large_values_near_max_data_value_do_not_overflow() {
         &admin,
         BulkSubmission {
             data_type: custom.clone(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(v1, 50), (v2, 50)],
             timestamp: now,
         },
     );
 
-    assert_eq!(c.get_aggregated(&custom, &kk()).median_value, expected_mid);
+    assert_eq!(
+        c.get_aggregated(&custom, &kk(&env)).median_value,
+        expected_mid
+    );
 
     c.set_aggregation_method(&admin, &custom, &AggregationMethod::Mean);
-    assert_eq!(c.get_aggregated(&custom, &kk()).median_value, expected_mid);
+    assert_eq!(
+        c.get_aggregated(&custom, &kk(&env)).median_value,
+        expected_mid
+    );
 }
 
 /// All identical submissions produce MAD = 0; since every deviation is 0 and
@@ -1185,7 +1222,7 @@ fn outlier_rejection_all_identical_values_mad_zero_keeps_all() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[
                 (50_000_000, 50),
                 (50_000_000, 50),
@@ -1197,7 +1234,7 @@ fn outlier_rejection_all_identical_values_mad_zero_keeps_all() {
         },
     );
 
-    let agg = c.get_aggregated(&wt(), &kk());
+    let agg = c.get_aggregated(&wt(), &kk(&env));
     assert_eq!(agg.median_value, 50_000_000);
 }
 
@@ -1221,7 +1258,7 @@ fn outlier_rejection_mad_zero_rejects_single_differing_value() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[
                 (50_000_000, 50),
                 (50_000_000, 50),
@@ -1233,7 +1270,7 @@ fn outlier_rejection_mad_zero_rejects_single_differing_value() {
         },
     );
 
-    assert_eq!(c.get_aggregated(&wt(), &kk()).median_value, 50_000_000);
+    assert_eq!(c.get_aggregated(&wt(), &kk(&env)).median_value, 50_000_000);
 }
 
 /// `min_sample_size` boundaries: one below (filtering skipped), exact (no
@@ -1256,7 +1293,7 @@ fn outlier_rejection_min_sample_size_boundaries() {
 
     // 1. Below min_sample_size (n = 3 < 4): filtering skipped.
     // Mean = (100 + 100 + 1000) / 3 = 400.
-    let k_below = symbol_short!("msbelow");
+    let k_below = String::from_str(&env, "msbelow");
     let vals_below = [100_000_000i128, 100_000_000, 1_000_000_000];
     for (o, v) in oracles.iter().zip(vals_below.iter()) {
         c.submit_data(o, &wt(), &k_below, v, &90u32, &now);
@@ -1265,7 +1302,7 @@ fn outlier_rejection_min_sample_size_boundaries() {
 
     // 2. Exactly at min_sample_size (n = 4 == 4): no slack to drop any point.
     // Mean = (100 + 100 + 100 + 1000) / 4 = 325.
-    let k_exact = symbol_short!("msexact");
+    let k_exact = String::from_str(&env, "msexact");
     let vals_exact = [100_000_000i128, 100_000_000, 100_000_000, 1_000_000_000];
     for (o, v) in oracles.iter().zip(vals_exact.iter()) {
         c.submit_data(o, &wt(), &k_exact, v, &90u32, &now);
@@ -1274,7 +1311,7 @@ fn outlier_rejection_min_sample_size_boundaries() {
 
     // 3. One above min_sample_size (n = 5 > 4) with 1 outlier: outlier dropped.
     // Mean of remaining 4 = 100.
-    let k_above = symbol_short!("msabove");
+    let k_above = String::from_str(&env, "msabove");
     let vals_above = [
         100_000_000i128,
         100_000_000,
@@ -1290,7 +1327,7 @@ fn outlier_rejection_min_sample_size_boundaries() {
     // 4. n = 5, min_sample_size = 4, two outliers (500 and 1000):
     // median = 100, mad = 0; worst offender (1000) dropped first, leaving 4 == min_keep.
     // Mean of survivors [100, 100, 100, 500] = 800 / 4 = 200.
-    let k_two = symbol_short!("mstwo");
+    let k_two = String::from_str(&env, "mstwo");
     let vals_two = [
         100_000_000i128,
         100_000_000,
@@ -1317,7 +1354,7 @@ fn outlier_rejection_custom_mad_threshold_borderline_vs_outlier() {
     // Sorted [80, 100, 100, 120, 140] -> median = 100, devs = [0, 0, 20, 20, 40], mad = 20.
     // Borderline 140: dev = 40; 40 * 10_000 = 400_000 > 20_000 * 20 = 400_000 is false -> kept.
     // Mean = (80 + 100 + 100 + 120 + 140) / 5 = 540 / 5 = 108.
-    let k_border = symbol_short!("madbord");
+    let k_border = String::from_str(&env, "madbord");
     submit_from_many(
         &env,
         &c,
@@ -1339,7 +1376,7 @@ fn outlier_rejection_custom_mad_threshold_borderline_vs_outlier() {
 
     // Outlier 140_000_001: dev = 40_000_001 > 40_000_000 -> dropped.
     // Mean = (80 + 100 + 100 + 120) / 4 = 400 / 4 = 100.
-    let k_out = symbol_short!("madout");
+    let k_out = String::from_str(&env, "madout");
     submit_from_many(
         &env,
         &c,
@@ -1378,17 +1415,17 @@ fn mean_versus_weighted_median_known_difference() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(10_000_000, 60), (20_000_000, 20), (90_000_000, 20)],
             timestamp: now,
         },
     );
 
-    let wmed = c.get_aggregated(&wt(), &kk()).median_value;
+    let wmed = c.get_aggregated(&wt(), &kk(&env)).median_value;
     assert_eq!(wmed, 10_000_000);
 
     c.set_aggregation_method(&admin, &wt(), &AggregationMethod::Mean);
-    let mean = c.get_aggregated(&wt(), &kk()).median_value;
+    let mean = c.get_aggregated(&wt(), &kk(&env)).median_value;
     assert_eq!(mean, 40_000_000);
     assert_eq!(mean - wmed, 30_000_000);
 }
@@ -1420,23 +1457,51 @@ fn cross_validation_between_data_types_boundary_and_removal() {
     );
 
     // Target (`temp`) has no data yet -> cross-validation is skipped gracefully.
-    c.submit_data(&o_weather, &wt(), &kk(), &100_000_000, &95u32, &(now - 10));
+    c.submit_data(
+        &o_weather,
+        &wt(),
+        &kk(&env),
+        &100_000_000,
+        &95u32,
+        &(now - 10),
+    );
 
     // Populate target `temp` = 25_000_000.
-    c.submit_data(&o_temp, &temp, &kk(), &25_000_000, &95u32, &(now - 10));
+    c.submit_data(&o_temp, &temp, &kk(&env), &25_000_000, &95u32, &(now - 10));
 
     // Exact boundary: |35_000_000 - 25_000_000| = 10_000_000 <= 10_000_000 -> accepted.
-    c.submit_data(&o_weather, &wt(), &kk(), &35_000_000, &95u32, &(now - 5));
-    assert_eq!(c.get_data(&wt(), &kk()).value, 35_000_000);
+    c.submit_data(
+        &o_weather,
+        &wt(),
+        &kk(&env),
+        &35_000_000,
+        &95u32,
+        &(now - 5),
+    );
+    assert_eq!(c.get_data(&wt(), &kk(&env)).value, 35_000_000);
 
     // One unit over boundary: |35_000_001 - 25_000_000| = 10_000_001 > 10_000_000 -> rejected.
-    let res = c.try_submit_data(&o_weather, &wt(), &kk(), &35_000_001, &95u32, &(now - 4));
-    assert_eq!(res, Err(Ok(Error::CrossValidationFailed)));
+    let res = c.try_submit_data(
+        &o_weather,
+        &wt(),
+        &kk(&env),
+        &35_000_001,
+        &95u32,
+        &(now - 4),
+    );
+    assert_eq!(res, Err(Ok(Error::CrossValidationFailed.into())));
 
     // Remove rule -> large divergence now succeeds.
     c.remove_cross_validation_rule(&admin, &wt(), &temp);
-    c.submit_data(&o_weather, &wt(), &kk(), &100_000_000, &95u32, &(now - 3));
-    assert_eq!(c.get_data(&wt(), &kk()).value, 100_000_000);
+    c.submit_data(
+        &o_weather,
+        &wt(),
+        &kk(&env),
+        &100_000_000,
+        &95u32,
+        &(now - 3),
+    );
+    assert_eq!(c.get_data(&wt(), &kk(&env)).value, 100_000_000);
 }
 
 /// `check_freshness` and `check_staleness` at one second inside, exactly at,
@@ -1454,7 +1519,7 @@ fn freshness_and_staleness_exact_threshold_boundaries() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(30_000_000, 100)],
             timestamp: t0,
         },
@@ -1462,11 +1527,11 @@ fn freshness_and_staleness_exact_threshold_boundaries() {
 
     // 1 second inside: age = 599 <= 600 -> fresh, not stale.
     env.ledger().set_timestamp(t0 + 599);
-    let f_in = c.check_freshness(&wt(), &kk());
+    let f_in = c.check_freshness(&wt(), &kk(&env));
     assert!(f_in.is_fresh);
     assert_eq!(f_in.newest_age, 599);
     assert_eq!(f_in.fresh_count, 1);
-    let s_in = c.check_staleness(&wt(), &kk());
+    let s_in = c.check_staleness(&wt(), &kk(&env));
     assert!(!s_in.is_stale);
     assert_eq!(s_in.stale_count, 0);
     assert_eq!(s_in.oldest_fresh_age, 599);
@@ -1475,11 +1540,11 @@ fn freshness_and_staleness_exact_threshold_boundaries() {
 
     // Exactly at threshold: age = 600 <= 600 -> fresh, not stale.
     env.ledger().set_timestamp(t0 + 600);
-    let f_at = c.check_freshness(&wt(), &kk());
+    let f_at = c.check_freshness(&wt(), &kk(&env));
     assert!(f_at.is_fresh);
     assert_eq!(f_at.newest_age, 600);
     assert_eq!(f_at.fresh_count, 1);
-    let s_at = c.check_staleness(&wt(), &kk());
+    let s_at = c.check_staleness(&wt(), &kk(&env));
     assert!(!s_at.is_stale);
     assert_eq!(s_at.stale_count, 0);
     assert_eq!(s_at.oldest_fresh_age, 600);
@@ -1488,11 +1553,11 @@ fn freshness_and_staleness_exact_threshold_boundaries() {
 
     // 1 second outside: age = 601 > 600 -> not fresh, stale.
     env.ledger().set_timestamp(t0 + 601);
-    let f_out = c.check_freshness(&wt(), &kk());
+    let f_out = c.check_freshness(&wt(), &kk(&env));
     assert!(!f_out.is_fresh);
     assert_eq!(f_out.newest_age, 601);
     assert_eq!(f_out.fresh_count, 0);
-    let s_out = c.check_staleness(&wt(), &kk());
+    let s_out = c.check_staleness(&wt(), &kk(&env));
     assert!(s_out.is_stale);
     assert_eq!(s_out.stale_count, 1);
     assert_eq!(s_out.oldest_fresh_age, 0);
@@ -1507,7 +1572,7 @@ fn check_staleness_no_data_stored_returns_stale_report() {
     let (env, _admin, cid) = setup();
     let c = OracleVerifierClient::new(&env, &cid);
 
-    let report = c.check_staleness(&wt(), &kk());
+    let report = c.check_staleness(&wt(), &kk(&env));
     assert!(report.is_stale);
     assert_eq!(report.total_count, 0);
     assert_eq!(report.stale_count, 0);
@@ -1532,18 +1597,18 @@ fn freshness_and_staleness_with_future_timestamp_within_buffer() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(25_000_000, 100)],
             timestamp: now + 30,
         },
     );
 
-    let fresh = c.check_freshness(&wt(), &kk());
+    let fresh = c.check_freshness(&wt(), &kk(&env));
     assert!(fresh.is_fresh);
     assert_eq!(fresh.newest_age, 0);
     assert_eq!(fresh.fresh_count, 1);
 
-    let stale = c.check_staleness(&wt(), &kk());
+    let stale = c.check_staleness(&wt(), &kk(&env));
     assert!(!stale.is_stale);
     assert_eq!(stale.newest_age, 0);
     assert_eq!(stale.oldest_fresh_age, 0);
@@ -1565,18 +1630,18 @@ fn freshness_and_staleness_with_zero_max_age() {
         &admin,
         BulkSubmission {
             data_type: wt(),
-            key: kk(),
+            key: kk(&env),
             readings: &[(25_000_000, 100)],
             timestamp: t0,
         },
     );
 
     // At t0: age = 0 <= 0 -> fresh, not stale.
-    let f0 = c.check_freshness(&wt(), &kk());
+    let f0 = c.check_freshness(&wt(), &kk(&env));
     assert!(f0.is_fresh);
     assert_eq!(f0.max_age, 0);
     assert_eq!(f0.newest_age, 0);
-    let s0 = c.check_staleness(&wt(), &kk());
+    let s0 = c.check_staleness(&wt(), &kk(&env));
     assert!(!s0.is_stale);
     assert_eq!(s0.max_age, 0);
     assert_eq!(s0.stale_count, 0);
@@ -1584,11 +1649,11 @@ fn freshness_and_staleness_with_zero_max_age() {
 
     // At t0 + 1: age = 1 > 0 -> not fresh, stale.
     env.ledger().set_timestamp(t0 + 1);
-    let f1 = c.check_freshness(&wt(), &kk());
+    let f1 = c.check_freshness(&wt(), &kk(&env));
     assert!(!f1.is_fresh);
     assert_eq!(f1.fresh_count, 0);
     assert_eq!(f1.newest_age, 1);
-    let s1 = c.check_staleness(&wt(), &kk());
+    let s1 = c.check_staleness(&wt(), &kk(&env));
     assert!(s1.is_stale);
     assert_eq!(s1.stale_count, 1);
     assert_eq!(s1.freshness_ratio_bps, 0);
@@ -1612,15 +1677,15 @@ fn check_staleness_majority_threshold_and_freshness_ratio() {
     c.add_oracle(&admin, &o3, &wt(), &100u32);
 
     // o1 submits at t0, o2 submits at t0 + 500 (both fresh at t0 + 500).
-    c.submit_data(&o1, &wt(), &kk(), &10_000_000, &90u32, &t0);
+    c.submit_data(&o1, &wt(), &kk(&env), &10_000_000, &90u32, &t0);
     env.ledger().set_timestamp(t0 + 500);
-    c.submit_data(&o2, &wt(), &kk(), &20_000_000, &90u32, &(t0 + 500));
+    c.submit_data(&o2, &wt(), &kk(&env), &20_000_000, &90u32, &(t0 + 500));
 
     // At t0 + 1100: o1 age = 1100 (stale), o2 age = 600 (fresh).
     // stale_count = 1, total_count = 2 -> 1 > 2/2 (1 > 1) is false -> not stale.
     // freshness_ratio_bps = 1 * 10_000 / 2 = 5_000.
     env.ledger().set_timestamp(t0 + 1_100);
-    let rep_half = c.check_staleness(&wt(), &kk());
+    let rep_half = c.check_staleness(&wt(), &kk(&env));
     assert!(!rep_half.is_stale);
     assert_eq!(rep_half.stale_count, 1);
     assert_eq!(rep_half.total_count, 2);
@@ -1629,7 +1694,7 @@ fn check_staleness_majority_threshold_and_freshness_ratio() {
     assert_eq!(rep_half.freshness_ratio_bps, 5_000);
 
     // Add a second stale-to-be submission on a fresh key to test 2-of-3 stale.
-    let key3 = symbol_short!("maj3");
+    let key3 = String::from_str(&env, "maj3");
     let t1 = t0 + 2_000;
     env.ledger().set_timestamp(t1);
     c.submit_data(&o1, &wt(), &key3, &10_000_000, &90u32, &t1);

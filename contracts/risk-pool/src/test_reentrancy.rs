@@ -1,8 +1,8 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    contract, contractimpl, panic_with_error, symbol_short, testutils::Address as _,
-    Address, Env, Symbol,
+    contract, contractimpl, panic_with_error, symbol_short, testutils::Address as _, Address, Env,
+    Symbol,
 };
 
 use crate::{Error, RiskPool, RiskPoolClient};
@@ -13,12 +13,18 @@ pub struct MaliciousToken;
 #[contractimpl]
 impl MaliciousToken {
     pub fn set_pool(env: Env, pool: Address) {
-        env.storage().instance().set(&Symbol::new(&env, "pool"), &pool);
+        env.storage()
+            .instance()
+            .set(&Symbol::new(&env, "pool"), &pool);
     }
 
     pub fn transfer(env: Env, from: Address, _to: Address, amount: i128) {
         // Try to re-enter risk pool deposit during token transfer
-        if let Some(pool_addr) = env.storage().instance().get::<_, Address>(&Symbol::new(&env, "pool")) {
+        if let Some(pool_addr) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&Symbol::new(&env, "pool"))
+        {
             let pool = RiskPoolClient::new(&env, &pool_addr);
             // This should trigger the reentrancy guard
             pool.deposit(&from, &amount, &0, &false);
@@ -78,7 +84,9 @@ fn reentrancy_guard_resets_after_normal_call() {
     let policy_engine = Address::generate(&env);
     let claims_processor = Address::generate(&env);
 
-    let usdc_id = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let usdc_id = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
     let usdc_admin = soroban_sdk::token::StellarAssetClient::new(&env, &usdc_id);
     usdc_admin.mint(&lp, &10_000_000_000);
 
@@ -105,80 +113,120 @@ fn reentrancy_guard_resets_after_normal_call() {
 
 // ── Issue #822: transfer_position reentrancy guard tests ──────────────────────
 
-/// Stateful mock token that tracks balances accurately (so `deposit` and
-/// `receive_premium` succeed during setup) and, once armed, attempts a
-/// reentrant call into `RiskPool` during `transfer` (such as `pay_out_yield`).
-#[contract]
-pub struct ReentrantYieldToken;
+use yield_token::{ReentrantYieldToken, ReentrantYieldTokenClient};
 
-#[contractimpl]
-impl ReentrantYieldToken {
-    pub fn mint(env: Env, to: Address, amount: i128) {
-        let key = (symbol_short!("bal"), to);
-        let cur: i128 = env.storage().instance().get(&key).unwrap_or(0);
-        env.storage().instance().set(&key, &(cur + amount));
-    }
+// Own module: `#[contractimpl]` items would clash with `MaliciousToken`'s.
+mod yield_token {
+    use super::*;
 
-    pub fn balance(env: Env, id: Address) -> i128 {
-        env.storage().instance().get(&(symbol_short!("bal"), id)).unwrap_or(0)
-    }
+    /// Stateful mock token that tracks balances accurately (so `deposit` and
+    /// `receive_premium` succeed during setup) and, once armed, attempts a
+    /// reentrant call into `RiskPool` during `transfer` (such as `pay_out_yield`).
+    #[contract]
+    pub struct ReentrantYieldToken;
 
-    pub fn arm_attack(
-        env: Env,
-        pool: Address,
-        target: Symbol,
-        actor: Address,
-        recipient: Address,
-        amount: i128,
-    ) {
-        env.storage().instance().set(&symbol_short!("armed"), &true);
-        env.storage().instance().set(&symbol_short!("pool"), &pool);
-        env.storage().instance().set(&symbol_short!("target"), &target);
-        env.storage().instance().set(&symbol_short!("actor"), &actor);
-        env.storage().instance().set(&symbol_short!("recip"), &recipient);
-        env.storage().instance().set(&symbol_short!("amt"), &amount);
-    }
-
-    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
-        let from_key = (symbol_short!("bal"), from);
-        let to_key = (symbol_short!("bal"), to);
-        let from_bal: i128 = env.storage().instance().get(&from_key).unwrap_or(0);
-        let to_bal: i128 = env.storage().instance().get(&to_key).unwrap_or(0);
-        env.storage().instance().set(&from_key, &(from_bal - amount));
-        env.storage().instance().set(&to_key, &(to_bal + amount));
-
-        let armed: bool = env.storage().instance().get(&symbol_short!("armed")).unwrap_or(false);
-        if !armed {
-            return;
+    #[contractimpl]
+    impl ReentrantYieldToken {
+        pub fn mint(env: Env, to: Address, amount: i128) {
+            let key = (symbol_short!("bal"), to);
+            let cur: i128 = env.storage().instance().get(&key).unwrap_or(0);
+            env.storage().instance().set(&key, &(cur + amount));
         }
-        // Disarm before re-entering to avoid infinite recursion if a guard were absent.
-        env.storage().instance().set(&symbol_short!("armed"), &false);
 
-        let pool_addr: Address = env.storage().instance().get(&symbol_short!("pool")).unwrap();
-        let target: Symbol = env.storage().instance().get(&symbol_short!("target")).unwrap();
-        let actor: Address = env.storage().instance().get(&symbol_short!("actor")).unwrap();
-        let recipient: Address = env.storage().instance().get(&symbol_short!("recip")).unwrap();
-        let atk_amount: i128 = env.storage().instance().get(&symbol_short!("amt")).unwrap();
+        pub fn balance(env: Env, id: Address) -> i128 {
+            env.storage()
+                .instance()
+                .get(&(symbol_short!("bal"), id))
+                .unwrap_or(0)
+        }
 
-        let pool = RiskPoolClient::new(&env, &pool_addr);
-        let reentrancy_err = soroban_sdk::Error::from_contract_error(Error::Reentrancy as u32);
+        pub fn arm_attack(
+            env: Env,
+            pool: Address,
+            target: Symbol,
+            actor: Address,
+            recipient: Address,
+            amount: i128,
+        ) {
+            env.storage().instance().set(&symbol_short!("armed"), &true);
+            env.storage().instance().set(&symbol_short!("pool"), &pool);
+            env.storage()
+                .instance()
+                .set(&symbol_short!("target"), &target);
+            env.storage()
+                .instance()
+                .set(&symbol_short!("actor"), &actor);
+            env.storage()
+                .instance()
+                .set(&symbol_short!("recip"), &recipient);
+            env.storage().instance().set(&symbol_short!("amt"), &amount);
+        }
 
-        let inner_err = if target == symbol_short!("xfer") {
-            contract_error(pool.try_transfer_position(&actor, &recipient, &atk_amount))
-        } else if target == symbol_short!("deposit") {
-            contract_error(pool.try_deposit(&actor, &atk_amount, &0, &false))
-        } else if target == symbol_short!("withdraw") {
-            contract_error(pool.try_withdraw(&actor, &atk_amount))
-        } else if target == symbol_short!("claim") {
-            contract_error(pool.try_claim_yield(&actor))
-        } else if target == symbol_short!("premium") {
-            contract_error(pool.try_receive_premium(&actor, &atk_amount))
-        } else {
-            None
-        };
+        pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+            let from_key = (symbol_short!("bal"), from);
+            let to_key = (symbol_short!("bal"), to);
+            let from_bal: i128 = env.storage().instance().get(&from_key).unwrap_or(0);
+            let to_bal: i128 = env.storage().instance().get(&to_key).unwrap_or(0);
+            env.storage()
+                .instance()
+                .set(&from_key, &(from_bal - amount));
+            env.storage().instance().set(&to_key, &(to_bal + amount));
 
-        if inner_err == Some(reentrancy_err) {
-            panic_with_error!(&env, Error::Reentrancy);
+            let armed: bool = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("armed"))
+                .unwrap_or(false);
+            if !armed {
+                return;
+            }
+            // Disarm before re-entering to avoid infinite recursion if a guard were absent.
+            env.storage()
+                .instance()
+                .set(&symbol_short!("armed"), &false);
+
+            let pool_addr: Address = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("pool"))
+                .unwrap();
+            let target: Symbol = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("target"))
+                .unwrap();
+            let actor: Address = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("actor"))
+                .unwrap();
+            let recipient: Address = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("recip"))
+                .unwrap();
+            let atk_amount: i128 = env.storage().instance().get(&symbol_short!("amt")).unwrap();
+
+            let pool = RiskPoolClient::new(&env, &pool_addr);
+            let reentrancy_err = soroban_sdk::Error::from_contract_error(Error::Reentrancy as u32);
+
+            let inner_err = if target == symbol_short!("xfer") {
+                contract_error(pool.try_transfer_position(&actor, &recipient, &atk_amount))
+            } else if target == symbol_short!("deposit") {
+                contract_error(pool.try_deposit(&actor, &atk_amount, &0, &false))
+            } else if target == symbol_short!("withdraw") {
+                contract_error(pool.try_withdraw(&actor, &atk_amount))
+            } else if target == symbol_short!("claim") {
+                contract_error(pool.try_claim_yield(&actor))
+            } else if target == symbol_short!("premium") {
+                contract_error(pool.try_receive_premium(&actor, &atk_amount))
+            } else {
+                None
+            };
+
+            if inner_err == Some(reentrancy_err) {
+                panic_with_error!(&env, Error::Reentrancy);
+            }
         }
     }
 }
@@ -257,10 +305,14 @@ fn transfer_position_blocks_reentrant_transfer_position() {
         &(f.shares / 4),
     );
 
-    let res = f.pool.try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
+    let res = f
+        .pool
+        .try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
     assert_eq!(
         contract_error(res),
-        Some(soroban_sdk::Error::from_contract_error(Error::Reentrancy as u32)),
+        Some(soroban_sdk::Error::from_contract_error(
+            Error::Reentrancy as u32
+        )),
         "re-entering transfer_position during yield payout must fail with Error::Reentrancy"
     );
 }
@@ -280,10 +332,14 @@ fn transfer_position_blocks_reentrant_deposit() {
         &100_000_000,
     );
 
-    let res = f.pool.try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
+    let res = f
+        .pool
+        .try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
     assert_eq!(
         contract_error(res),
-        Some(soroban_sdk::Error::from_contract_error(Error::Reentrancy as u32)),
+        Some(soroban_sdk::Error::from_contract_error(
+            Error::Reentrancy as u32
+        )),
         "re-entering deposit during transfer_position payout must fail with Error::Reentrancy"
     );
 }
@@ -303,10 +359,14 @@ fn transfer_position_blocks_reentrant_withdraw() {
         &(f.shares / 4),
     );
 
-    let res = f.pool.try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
+    let res = f
+        .pool
+        .try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
     assert_eq!(
         contract_error(res),
-        Some(soroban_sdk::Error::from_contract_error(Error::Reentrancy as u32)),
+        Some(soroban_sdk::Error::from_contract_error(
+            Error::Reentrancy as u32
+        )),
         "re-entering withdraw during transfer_position payout must fail with Error::Reentrancy"
     );
 }
@@ -318,18 +378,17 @@ fn transfer_position_blocks_reentrant_claim_yield() {
 
     let f = setup_transfer_reentrancy_pool(&env);
 
-    f.token.arm_attack(
-        &f.pool_id,
-        &symbol_short!("claim"),
-        &f.lp1,
-        &f.lp2,
-        &0,
-    );
+    f.token
+        .arm_attack(&f.pool_id, &symbol_short!("claim"), &f.lp1, &f.lp2, &0);
 
-    let res = f.pool.try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
+    let res = f
+        .pool
+        .try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
     assert_eq!(
         contract_error(res),
-        Some(soroban_sdk::Error::from_contract_error(Error::Reentrancy as u32)),
+        Some(soroban_sdk::Error::from_contract_error(
+            Error::Reentrancy as u32
+        )),
         "re-entering claim_yield during transfer_position payout must fail with Error::Reentrancy"
     );
 }
@@ -349,7 +408,9 @@ fn transfer_position_blocks_reentrant_receive_premium() {
         &10_000_000,
     );
 
-    let res = f.pool.try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
+    let res = f
+        .pool
+        .try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
     assert_eq!(
         contract_error(res),
         Some(soroban_sdk::Error::from_contract_error(Error::Reentrancy as u32)),
@@ -383,10 +444,14 @@ fn transfer_position_releases_guard_after_failed_transfer_insufficient_shares() 
     let f = setup_transfer_reentrancy_pool(&env);
 
     // Fails with InsufficientShares; guard must still be released.
-    let failed = f.pool.try_transfer_position(&f.lp1, &f.lp2, &(f.shares + 1));
+    let failed = f
+        .pool
+        .try_transfer_position(&f.lp1, &f.lp2, &(f.shares + 1));
     assert_eq!(
         contract_error(failed),
-        Some(soroban_sdk::Error::from_contract_error(Error::InsufficientShares as u32))
+        Some(soroban_sdk::Error::from_contract_error(
+            Error::InsufficientShares as u32
+        ))
     );
 
     // Subsequent valid transfer must succeed.
@@ -403,7 +468,9 @@ fn transfer_position_releases_guard_after_unauthorized_call() {
 
     // Clear mocked auths so `from.require_auth()` rejects the call.
     env.mock_auths(&[]);
-    let failed = f.pool.try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
+    let failed = f
+        .pool
+        .try_transfer_position(&f.lp1, &f.lp2, &(f.shares / 2));
     assert!(failed.is_err(), "unauthorized transfer_position must fail");
 
     // Re-enable auths: guard must have been released so a subsequent transfer succeeds.
@@ -450,5 +517,8 @@ fn emergency_withdraw_rejects_reentrant_call() {
     // emergency_withdraw triggers token.transfer which tries to re-enter deposit.
     // The ReentrancyGuard rejects the reentrant call, causing the operation to fail.
     let res = pool.try_emergency_withdraw(&lp, &admin, &shares);
-    assert!(res.is_err(), "emergency_withdraw reentrant attempt must fail");
+    assert!(
+        res.is_err(),
+        "emergency_withdraw reentrant attempt must fail"
+    );
 }

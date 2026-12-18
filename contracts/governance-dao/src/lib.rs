@@ -28,6 +28,8 @@ pub use types::*;
 
 // ─── Cross-contract client interfaces ────────────────────────────────────────
 
+// Not called yet: LP delegation is configurable but does not count toward votes.
+#[allow(dead_code)]
 #[soroban_sdk::contractclient(name = "RiskPoolClient")]
 trait IRiskPool {
     fn get_delegated_shares(env: Env, provider: Address) -> i128;
@@ -49,8 +51,12 @@ const CURRENT_STORAGE_VERSION: u32 = 2;
 /// overflow or make proposals permanently unresolvable.
 const MAX_VOTING_PERIOD: u64 = 30 * 24 * 3_600;
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
-use parashield_common::{TTL_THRESHOLD, TTL_EXTEND_TO};
-/// Minimum delay after vote_end before finalize() can be called
+use parashield_common::{TTL_EXTEND_TO, TTL_THRESHOLD};
+/// Minimum delay after vote_end before finalize() can be called.
+///
+/// This is the value in effect. It shadows the unused 24-hour
+/// `types::FINALIZE_DELAY`.
+#[allow(hidden_glob_reexports)]
 const FINALIZE_DELAY: u64 = 300; // 5 minutes
 /// Minimum readability floor for proposal entries (30 days at 5 s/ledger).
 const MIN_PROPOSAL_TTL_LEDGERS: u32 = (GOVERNANCE_TTL_BUFFER_SECONDS / LEDGER_SECONDS) as u32;
@@ -178,7 +184,6 @@ enum StorageKey {
     SnapshotRequired,
 }
 
-
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
@@ -211,7 +216,6 @@ pub enum Error {
     NoDelegation = 27,
     AlreadyDelegated = 28,
     WeightAlreadyCounted = 29,
-    TooManyDelegators = 30,
     ProposalNotExpired = 33,
     TemplateNotFound = 34,
     TemplateInactive = 35,
@@ -272,7 +276,7 @@ impl GovernanceDao {
 
         // Address verification
         let admin_str = admin.to_string();
-        
+
         if admin_str.len() != 56 {
             panic_with_error!(&env, Error::InvalidAddress);
         }
@@ -343,14 +347,14 @@ impl GovernanceDao {
     ) -> u64 {
         proposer.require_auth();
         Self::validate_stellar_address(&env, &target);
-        
+
         if title.is_empty() {
             panic_with_error!(&env, Error::EmptyDescription);
         }
         if title.len() > MAX_TITLE_LEN {
             panic_with_error!(&env, Error::TitleTooLong);
         }
-        
+
         // SECURITY FIX: Validate proposal description (impact_analysis) is not empty (issue #732).
         // Enforce non-empty and minimum length to ensure informative proposals, bounded up to 4096 bytes.
         if impact_analysis.is_empty() || impact_analysis.len() < 5 {
@@ -401,9 +405,16 @@ impl GovernanceDao {
         let discussion_period = config.discussion_period;
         let (status, vote_end) = if discussion_period > 0 {
             // Proposal enters Discussion; voting opens after the period elapses.
-            (ProposalStatus::Discussion, now.saturating_add(discussion_period).saturating_add(config.voting_period))
+            (
+                ProposalStatus::Discussion,
+                now.saturating_add(discussion_period)
+                    .saturating_add(config.voting_period),
+            )
         } else {
-            (ProposalStatus::Active, now.saturating_add(config.voting_period))
+            (
+                ProposalStatus::Active,
+                now.saturating_add(config.voting_period),
+            )
         };
 
         let proposal = Proposal {
@@ -421,7 +432,9 @@ impl GovernanceDao {
             created_at: now,
             vote_end,
             execution_time: 0,
-            execution_deadline: vote_end.saturating_add(FINALIZE_DELAY).saturating_add(7 * 24 * 3600),
+            execution_deadline: vote_end
+                .saturating_add(FINALIZE_DELAY)
+                .saturating_add(7 * 24 * 3600),
             total_supply: config.total_supply,
             kind: ProposalKind::Standard,
             impact_analysis,
@@ -433,31 +446,32 @@ impl GovernanceDao {
 
         let proposal_key = StorageKey::Proposal(proposal_id);
         env.storage().persistent().set(&proposal_key, &proposal);
-        env.storage().persistent().set(&StorageKey::ProposalContentHash(proposal_id), &content_hash);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::ProposalContentHash(proposal_id), &content_hash);
         // Freeze proposer's post-deposit balance at proposal creation (#1002).
         let snap_key = StorageKey::ProposalSnapshot(proposal_id, proposer.clone());
-        env.storage().persistent().set(&snap_key, &(weight - deposit));
-        Self::extend_proposal_ttl(&env, &proposal, config.proposal_timelock);
         env.storage()
-            .instance()
-            .set(&StorageKey::NextProposalId, &(proposal_id.checked_add(1).unwrap_or_else(|| panic_with_error!(&env, Error::LimitReached))));
+            .persistent()
+            .set(&snap_key, &(weight - deposit));
+        Self::extend_proposal_ttl(&env, &proposal, config.proposal_timelock);
+        env.storage().instance().set(
+            &StorageKey::NextProposalId,
+            &(proposal_id
+                .checked_add(1)
+                .unwrap_or_else(|| panic_with_error!(&env, Error::LimitReached))),
+        );
 
         // Issue #630: register the content hash so a concurrent or subsequent
         // identical proposal is detected and rejected while this one is open.
-        env.storage()
-            .instance()
-            .set(&hash_key, &proposal_id);
+        env.storage().instance().set(&hash_key, &proposal_id);
 
         // Issue #519: pull the deposit only after every check and state write
         // above has succeeded, so a failure in proposal creation can never
         // leave the proposer's tokens locked without a matching proposal.
         // Lock the exact amount that gated this proposal so later changes to
         // the base threshold or multipliers cannot alter its refund basis.
-        gov_token.transfer(
-            &proposer,
-            &env.current_contract_address(),
-            &deposit,
-        );
+        gov_token.transfer(&proposer, &env.current_contract_address(), &deposit);
 
         // Note: You can append `args` to your event payload if necessary
         env.events().publish(
@@ -493,7 +507,7 @@ impl GovernanceDao {
     ) -> u64 {
         proposer.require_auth();
         Self::validate_stellar_address(&env, &target);
-        
+
         // Validate impact analysis is provided (non-empty)
         if impact_analysis.is_empty() {
             panic_with_error!(&env, Error::InvalidInput);
@@ -510,7 +524,8 @@ impl GovernanceDao {
         upgrade_args.push_back(env.current_contract_address().into_val(&env));
         upgrade_args.push_back(new_wasm_hash.clone().into_val(&env));
 
-        let upgrade_content_hash = Self::proposal_content_hash(&env, &target, &upgrade_function, &upgrade_args);
+        let upgrade_content_hash =
+            Self::proposal_content_hash(&env, &target, &upgrade_function, &upgrade_args);
         let upgrade_hash_key = StorageKey::ActiveProposalHash(upgrade_content_hash.clone());
         let legacy_upgrade_hash =
             Self::legacy_proposal_content_hash(&env, &target, &upgrade_function, &upgrade_args);
@@ -547,9 +562,16 @@ impl GovernanceDao {
 
         let discussion_period = config.discussion_period;
         let (status, vote_end) = if discussion_period > 0 {
-            (ProposalStatus::Discussion, now.saturating_add(discussion_period).saturating_add(config.voting_period))
+            (
+                ProposalStatus::Discussion,
+                now.saturating_add(discussion_period)
+                    .saturating_add(config.voting_period),
+            )
         } else {
-            (ProposalStatus::Active, now.saturating_add(config.voting_period))
+            (
+                ProposalStatus::Active,
+                now.saturating_add(config.voting_period),
+            )
         };
 
         let proposal = Proposal {
@@ -567,7 +589,9 @@ impl GovernanceDao {
             created_at: now,
             vote_end,
             execution_time: 0,
-            execution_deadline: vote_end.saturating_add(FINALIZE_DELAY).saturating_add(7 * 24 * 3600),
+            execution_deadline: vote_end
+                .saturating_add(FINALIZE_DELAY)
+                .saturating_add(7 * 24 * 3600),
             total_supply: config.total_supply,
             kind: ProposalKind::Upgrade,
             impact_analysis,
@@ -579,10 +603,15 @@ impl GovernanceDao {
 
         let proposal_key = StorageKey::Proposal(proposal_id);
         env.storage().persistent().set(&proposal_key, &proposal);
-        env.storage().persistent().set(&StorageKey::ProposalContentHash(proposal_id), &upgrade_content_hash);
+        env.storage().persistent().set(
+            &StorageKey::ProposalContentHash(proposal_id),
+            &upgrade_content_hash,
+        );
         // Freeze proposer's post-deposit balance at proposal creation (#1002).
         let snap_key = StorageKey::ProposalSnapshot(proposal_id, proposer.clone());
-        env.storage().persistent().set(&snap_key, &(weight - deposit));
+        env.storage()
+            .persistent()
+            .set(&snap_key, &(weight - deposit));
         Self::extend_proposal_ttl(&env, &proposal, config.proposal_timelock);
         env.storage().instance().set(
             &StorageKey::NextProposalId,
@@ -682,7 +711,7 @@ impl GovernanceDao {
             .unwrap_or_else(|| Vec::new(&env));
 
         if delegators.len() >= MAX_DELEGATORS {
-            panic_with_error!(&env, Error::TooManyDelegators);
+            panic_with_error!(&env, Error::LimitReached);
         }
         delegators.push_back(delegator.clone());
 
@@ -724,7 +753,12 @@ impl GovernanceDao {
     }
 
     /// Delegate voting power with an explicit expiration duration in seconds (issue #726).
-    pub fn delegate_with_expiry(env: Env, delegator: Address, delegate: Address, duration_seconds: u64) {
+    pub fn delegate_with_expiry(
+        env: Env,
+        delegator: Address,
+        delegate: Address,
+        duration_seconds: u64,
+    ) {
         if duration_seconds == 0 {
             panic_with_error!(&env, Error::InvalidInput);
         }
@@ -738,7 +772,11 @@ impl GovernanceDao {
     /// Check if a delegation is expired (issue #726).
     pub fn is_delegation_expired(env: Env, delegator: Address) -> bool {
         let now = env.ledger().timestamp();
-        if let Some(expiry) = env.storage().persistent().get::<_, u64>(&StorageKey::DelegationExpiry(delegator)) {
+        if let Some(expiry) = env
+            .storage()
+            .persistent()
+            .get::<_, u64>(&StorageKey::DelegationExpiry(delegator))
+        {
             now > expiry
         } else {
             false
@@ -839,7 +877,6 @@ impl GovernanceDao {
     /// another address to vote again ("token cycling"). The locked amount
     /// is released later via `withdraw_tokens`, once the proposal is no
     /// longer Active. Each address may vote at most once per proposal.
-
     pub fn vote(env: Env, voter: Address, proposal_id: u64, choice: VoteChoice) {
         voter.require_auth();
 
@@ -905,8 +942,7 @@ impl GovernanceDao {
 
         // 2. Add any weight delegated to this voter, recording each delegator
         //    so they cannot also vote this proposal themselves.
-        let delegated_weight =
-            Self::collect_delegated_weight(&env, &voter, &proposal, &gov_token);
+        let delegated_weight = Self::collect_delegated_weight(&env, &voter, &proposal, &gov_token);
         let weight = own_tally_weight.saturating_add(delegated_weight);
         if weight <= 0 {
             panic_with_error!(&env, Error::ZeroVoteWeight);
@@ -924,7 +960,9 @@ impl GovernanceDao {
         // is refundable — refunding `weight` would pay out delegated balances
         // the contract never held.
         let lock_key = StorageKey::LockedBalance(proposal_id, voter.clone());
-        env.storage().persistent().set(&lock_key, &capped_own_weight);
+        env.storage()
+            .persistent()
+            .set(&lock_key, &capped_own_weight);
 
         match choice {
             VoteChoice::For => proposal.votes_for += weight,
@@ -1043,7 +1081,8 @@ impl GovernanceDao {
 
         for i in 0..proposals.len() {
             let proposal = proposals.get_unchecked(i);
-            let own_weight = Self::resolve_snapshot_balance(&env, &proposal, &voter, live_own_weight);
+            let own_weight =
+                Self::resolve_snapshot_balance(&env, &proposal, &voter, live_own_weight);
             if own_weight <= 0 {
                 panic_with_error!(&env, Error::ZeroVoteWeight);
             }
@@ -1095,9 +1134,10 @@ impl GovernanceDao {
             // real lock to the first proposal only; `withdraw_tokens` treats the
             // rest as sharing that lock and no-ops for them.
             let lock_amount = if i == 0 { max_locked_own } else { 0 };
-            env.storage()
-                .persistent()
-                .set(&StorageKey::LockedBalance(proposal_id, voter.clone()), &lock_amount);
+            env.storage().persistent().set(
+                &StorageKey::LockedBalance(proposal_id, voter.clone()),
+                &lock_amount,
+            );
 
             env.storage()
                 .persistent()
@@ -1207,7 +1247,7 @@ impl GovernanceDao {
 
         let config: DaoConfig = env.storage().instance().get(&StorageKey::Config).unwrap();
         let total_supply = proposal.total_supply;
-        
+
         // Abstain counts toward quorum (issue #385)
         let partisan_votes = proposal.votes_for + proposal.votes_against;
         let total_votes = proposal.votes_for + proposal.votes_against + proposal.votes_abstain;
@@ -1506,10 +1546,8 @@ impl GovernanceDao {
                 .unwrap_or(0);
             Self::extend_proposal_ttl(&env, &proposal, timelock);
             Self::clear_proposal_hash(&env, &proposal);
-            env.events().publish(
-                (Symbol::new(&env, "proposal_expired"),),
-                proposal_id,
-            );
+            env.events()
+                .publish((Symbol::new(&env, "proposal_expired"),), proposal_id);
             return;
         }
 
@@ -1548,7 +1586,9 @@ impl GovernanceDao {
         };
         let audit_key = StorageKey::ExecutionAudit(proposal_id);
         env.storage().persistent().set(&audit_key, &audit);
-        env.storage().persistent().extend_ttl(&audit_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&audit_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         // A target may return u32 basis points (0..=10,000) to report
         // proportional completion. Existing unit/non-u32 returns remain
@@ -1632,7 +1672,9 @@ impl GovernanceDao {
             .unwrap_or_else(|| panic_with_error!(&env, Error::ProposalNotFound));
 
         // Only allow comments during Discussion or Active phases
-        if proposal.status != ProposalStatus::Discussion && proposal.status != ProposalStatus::Active {
+        if proposal.status != ProposalStatus::Discussion
+            && proposal.status != ProposalStatus::Active
+        {
             panic_with_error!(&env, Error::InvalidInput);
         }
 
@@ -1670,9 +1712,10 @@ impl GovernanceDao {
             .persistent()
             .extend_ttl(&comment_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
-        env.storage()
-            .instance()
-            .set(&StorageKey::NextCommentId(proposal_id), &(comment_id.saturating_add(1)));
+        env.storage().instance().set(
+            &StorageKey::NextCommentId(proposal_id),
+            &(comment_id.saturating_add(1)),
+        );
 
         env.events().publish(
             (Symbol::new(&env, "comment_added"),),
@@ -1707,10 +1750,8 @@ impl GovernanceDao {
 
         env.storage().persistent().remove(&comment_key);
 
-        env.events().publish(
-            (Symbol::new(&env, "comment_deleted"),),
-            comment_id,
-        );
+        env.events()
+            .publish((Symbol::new(&env, "comment_deleted"),), comment_id);
     }
 
     /// Admin-only: cancel an Active proposal before voting closes.
@@ -1728,7 +1769,9 @@ impl GovernanceDao {
             .get(&StorageKey::Proposal(proposal_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ProposalNotFound));
 
-        if proposal.status != ProposalStatus::Active && proposal.status != ProposalStatus::Discussion {
+        if proposal.status != ProposalStatus::Active
+            && proposal.status != ProposalStatus::Discussion
+        {
             panic_with_error!(&env, Error::ProposalNotActive);
         }
 
@@ -1797,7 +1840,6 @@ impl GovernanceDao {
         );
     }
 
-
     // ── Adaptive quorum ───────────────────────────────────────────────────────
 
     /// Configure adaptive quorum decay.
@@ -1828,7 +1870,7 @@ impl GovernanceDao {
         if enabled && floor_bps >= config.quorum_bps {
             panic_with_error!(&env, Error::InvalidQuorumDecay);
         }
-        if enabled && (floor_bps < MIN_QUORUM_BPS || floor_bps > MAX_QUORUM_BPS) {
+        if enabled && !(MIN_QUORUM_BPS..=MAX_QUORUM_BPS).contains(&floor_bps) {
             panic_with_error!(&env, Error::QuorumTooLow);
         }
         if enabled && (window == 0 || window > MAX_PARTICIPATION_WINDOW) {
@@ -1865,18 +1907,32 @@ impl GovernanceDao {
     ///
     /// `ramp_period` is the seconds of holding needed for full weight and
     /// `min_bps` the share of a balance that counts from the start.
-    pub fn set_time_weight(env: Env, admin: Address, enabled: bool, ramp_period: u64, min_bps: u32) {
+    pub fn set_time_weight(
+        env: Env,
+        admin: Address,
+        enabled: bool,
+        ramp_period: u64,
+        min_bps: u32,
+    ) {
         Self::require_admin(&env, &admin);
         if enabled && (ramp_period == 0 || min_bps > FULL_WEIGHT_BPS) {
             panic_with_error!(&env, Error::InvalidTimeWeight);
         }
         env.storage().instance().set(
             &StorageKey::TimeWeight,
-            &TimeWeightConfig { enabled, ramp_period, min_bps },
+            &TimeWeightConfig {
+                enabled,
+                ramp_period,
+                min_bps,
+            },
         );
         env.events().publish(
             (Symbol::new(&env, "time_weight_updated"),),
-            TimeWeightConfigUpdated { enabled, ramp_period, min_bps },
+            TimeWeightConfigUpdated {
+                enabled,
+                ramp_period,
+                min_bps,
+            },
         );
     }
 
@@ -1903,8 +1959,14 @@ impl GovernanceDao {
         let key = StorageKey::WeightCheckpoint(holder.clone());
         let now = env.ledger().timestamp();
         let cp = match env.storage().persistent().get::<_, WeightCheckpoint>(&key) {
-            Some(prev) if balance <= prev.amount => WeightCheckpoint { amount: balance, since: prev.since },
-            _ => WeightCheckpoint { amount: balance, since: now },
+            Some(prev) if balance <= prev.amount => WeightCheckpoint {
+                amount: balance,
+                since: prev.since,
+            },
+            _ => WeightCheckpoint {
+                amount: balance,
+                since: now,
+            },
         };
         env.storage().persistent().set(&key, &cp);
 
@@ -1915,7 +1977,9 @@ impl GovernanceDao {
     /// Require prior balance checkpoints/snapshots on every vote (#1002).
     pub fn set_snapshot_required(env: Env, admin: Address, required: bool) {
         Self::require_admin(&env, &admin);
-        env.storage().instance().set(&StorageKey::SnapshotRequired, &required);
+        env.storage()
+            .instance()
+            .set(&StorageKey::SnapshotRequired, &required);
     }
 
     /// Return whether strict snapshot voting is enabled (#1002).
@@ -2062,7 +2126,11 @@ impl GovernanceDao {
             panic_with_error!(&env, Error::InvalidInput);
         }
 
-        if env.storage().instance().has(&StorageKey::Template(name.clone())) {
+        if env
+            .storage()
+            .instance()
+            .has(&StorageKey::Template(name.clone()))
+        {
             panic_with_error!(&env, Error::DuplicateTemplateName);
         }
 
@@ -2091,7 +2159,9 @@ impl GovernanceDao {
         }
         if !already_present {
             names.push_back(name.clone());
-            env.storage().instance().set(&StorageKey::TemplateList, &names);
+            env.storage()
+                .instance()
+                .set(&StorageKey::TemplateList, &names);
         }
 
         env.events().publish(
@@ -2164,7 +2234,7 @@ impl GovernanceDao {
             .instance()
             .get(&StorageKey::Config)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-        
+
         let deposit = Self::effective_threshold(&env, &ProposalKind::Standard, &target);
         let gov_token = token::Client::new(&env, &config.gov_token);
         let weight = gov_token.balance(&proposer);
@@ -2188,7 +2258,15 @@ impl GovernanceDao {
             panic_with_error!(&env, Error::ArgCountMismatch);
         }
 
-        let proposal_id = Self::create_proposal(env.clone(), proposer, title, target, function, args, impact_analysis);
+        let proposal_id = Self::create_proposal(
+            env.clone(),
+            proposer,
+            title,
+            target,
+            function,
+            args,
+            impact_analysis,
+        );
 
         env.events().publish(
             (Symbol::new(&env, "proposal_created_from_template"),),
@@ -2242,11 +2320,11 @@ impl GovernanceDao {
     pub fn set_risk_pool(env: Env, admin: Address, risk_pool: Address) {
         Self::require_admin(&env, &admin);
         Self::validate_stellar_address(&env, &risk_pool);
-        env.storage().instance().set(&StorageKey::RiskPool, &risk_pool);
-        env.events().publish(
-            (Symbol::new(&env, "risk_pool_set"),),
-            risk_pool,
-        );
+        env.storage()
+            .instance()
+            .set(&StorageKey::RiskPool, &risk_pool);
+        env.events()
+            .publish((Symbol::new(&env, "risk_pool_set"),), risk_pool);
     }
 
     /// Return the configured risk pool contract address, if any.
@@ -2264,7 +2342,10 @@ impl GovernanceDao {
 
     /// Return the contract's current storage/version number (defaults to 1).
     pub fn get_version(env: Env) -> u32 {
-        env.storage().instance().get(&StorageKey::Version).unwrap_or(1)
+        env.storage()
+            .instance()
+            .get(&StorageKey::Version)
+            .unwrap_or(1)
     }
 
     // ── Admin ─────────────────────────────────────────────────────────────────
@@ -2344,7 +2425,11 @@ impl GovernanceDao {
     /// against a single compromised admin key.
     pub fn upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>, new_version: u32) {
         Self::require_admin(&env, &admin);
-        let current_version: u32 = env.storage().instance().get(&StorageKey::Version).unwrap_or(1);
+        let current_version: u32 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Version)
+            .unwrap_or(1);
         if new_version <= current_version {
             panic_with_error!(&env, Error::VersionNotNewer);
         }
@@ -2361,7 +2446,9 @@ impl GovernanceDao {
             .unwrap_or(0);
         if threshold == 0 {
             Self::run_migrations(&env, current_version, new_version);
-            env.storage().instance().set(&StorageKey::Version, &new_version);
+            env.storage()
+                .instance()
+                .set(&StorageKey::Version, &new_version);
             env.deployer().update_current_contract_wasm(new_wasm_hash);
 
             env.events().publish(
@@ -2379,7 +2466,9 @@ impl GovernanceDao {
             new_version,
             approvals: Vec::new(&env),
         };
-        env.storage().instance().set(&StorageKey::PendingUpgrade, &pending);
+        env.storage()
+            .instance()
+            .set(&StorageKey::PendingUpgrade, &pending);
     }
 
     /// Configure the guardian set and approval threshold required for
@@ -2398,13 +2487,18 @@ impl GovernanceDao {
         if threshold == 0 || threshold > guardians.len() {
             panic_with_error!(&env, Error::InvalidThreshold);
         }
-        env.storage().instance().set(&StorageKey::Guardians, &guardians);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Guardians, &guardians);
         env.storage()
             .instance()
             .set(&StorageKey::GuardianThreshold, &threshold);
         env.events().publish(
             (Symbol::new(&env, "guardians_updated"),),
-            GuardiansUpdated { guardians, threshold },
+            GuardiansUpdated {
+                guardians,
+                threshold,
+            },
         );
     }
 
@@ -2482,8 +2576,11 @@ impl GovernanceDao {
         );
 
         if pending.approvals.len() >= threshold {
-            let current_version: u32 =
-                env.storage().instance().get(&StorageKey::Version).unwrap_or(1);
+            let current_version: u32 = env
+                .storage()
+                .instance()
+                .get(&StorageKey::Version)
+                .unwrap_or(1);
             env.storage().instance().remove(&StorageKey::PendingUpgrade);
             Self::run_migrations(&env, current_version, pending.new_version);
             env.storage()
@@ -2499,7 +2596,9 @@ impl GovernanceDao {
                 },
             );
         } else {
-            env.storage().instance().set(&StorageKey::PendingUpgrade, &pending);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingUpgrade, &pending);
         }
     }
 
@@ -2525,7 +2624,7 @@ impl GovernanceDao {
             .instance()
             .get(&StorageKey::Guardians)
             .unwrap_or_else(|| Vec::new(&env));
-        
+
         let mut is_guardian = false;
         for g in guardians.iter() {
             if g == guardian {
@@ -2545,7 +2644,9 @@ impl GovernanceDao {
 
         // SECURITY FIX (issue #813): Only allow veto on Discussion and Active proposals
         // Veto on terminal states (Passed, Failed, Executed, Cancelled, Expired) has no effect
-        if proposal.status != ProposalStatus::Discussion && proposal.status != ProposalStatus::Active {
+        if proposal.status != ProposalStatus::Discussion
+            && proposal.status != ProposalStatus::Active
+        {
             panic_with_error!(&env, Error::ProposalNotActive);
         }
 
@@ -2618,15 +2719,14 @@ impl GovernanceDao {
     /// Query the risk pool for any LP share delegation the voter may have.
     /// Returns the delegated LP share count, or 0 if no risk pool is
     /// configured or the voter has no delegation.
+    #[allow(dead_code)]
     fn get_delegated_lp_weight(env: &Env, voter: &Address) -> i128 {
         let risk_pool_addr: Address = match env.storage().instance().get(&StorageKey::RiskPool) {
             Some(addr) => addr,
             None => return 0,
         };
-        RiskPoolClient::new(env, &risk_pool_addr)
-            .get_delegated_shares(voter)
+        RiskPoolClient::new(env, &risk_pool_addr).get_delegated_shares(voter)
     }
-
 
     /// Impact-based escalation multipliers, or the historical 1x default
     /// (issue #438). The default is chosen so a DAO that predates this
@@ -2682,7 +2782,11 @@ impl GovernanceDao {
         env.storage()
             .instance()
             .get(&StorageKey::TimeWeight)
-            .unwrap_or(TimeWeightConfig { enabled: false, ramp_period: 0, min_bps: FULL_WEIGHT_BPS })
+            .unwrap_or(TimeWeightConfig {
+                enabled: false,
+                ramp_period: 0,
+                min_bps: FULL_WEIGHT_BPS,
+            })
     }
 
     /// Voting weight for `balance` held by `holder`. Identity when time
@@ -2934,9 +3038,10 @@ impl GovernanceDao {
         }
 
         if recorded_any {
-            env.storage()
-                .persistent()
-                .set(&StorageKey::DelegatedVoters(proposal_id), &recorded_delegators);
+            env.storage().persistent().set(
+                &StorageKey::DelegatedVoters(proposal_id),
+                &recorded_delegators,
+            );
         }
 
         total
@@ -3048,9 +3153,18 @@ impl GovernanceDao {
     /// hash entry so in-flight proposals created before upgrade leave no
     /// orphaned storage keys.
     fn clear_proposal_hash(env: &Env, proposal: &Proposal) {
-        let hash = env.storage().persistent()
+        let hash = env
+            .storage()
+            .persistent()
             .get(&StorageKey::ProposalContentHash(proposal.id))
-            .unwrap_or_else(|| Self::proposal_content_hash(env, &proposal.target, &proposal.function, &proposal.args));
+            .unwrap_or_else(|| {
+                Self::proposal_content_hash(
+                    env,
+                    &proposal.target,
+                    &proposal.function,
+                    &proposal.args,
+                )
+            });
         let key = StorageKey::ActiveProposalHash(hash);
         if env.storage().instance().has(&key) {
             env.storage().instance().remove(&key);
@@ -3065,10 +3179,13 @@ impl GovernanceDao {
         if env.storage().instance().has(&legacy_key) {
             env.storage().instance().remove(&legacy_key);
         }
-        env.storage().persistent().remove(&StorageKey::ProposalContentHash(proposal.id));
+        env.storage()
+            .persistent()
+            .remove(&StorageKey::ProposalContentHash(proposal.id));
     }
 
-    fn require_admin(env: &Env, caller: &Address) {        let admin: Address = env
+    fn require_admin(env: &Env, caller: &Address) {
+        let admin: Address = env
             .storage()
             .instance()
             .get(&StorageKey::Admin)
@@ -3226,11 +3343,11 @@ impl GovernanceDao {
         }
     }
 
-    /// Extend TTL on `Vote(id, voter)` and `LockedBalance(id, voter)` so vote
+    /// Extend TTL on `VoteRecord(id, voter)` and `LockedBalance(id, voter)` so vote
     /// and lock records stay aligned with their proposal (#900).
     fn extend_vote_ttl(env: &Env, proposal: &Proposal, voter: &Address, timelock: u64) {
         let (threshold, extend_to) = Self::proposal_ttl_params(env, proposal, timelock);
-        let vote_key = StorageKey::Vote(proposal.id, voter.clone());
+        let vote_key = StorageKey::VoteRecord(proposal.id, voter.clone());
         if env.storage().persistent().has(&vote_key) {
             env.storage()
                 .persistent()
@@ -3243,7 +3360,6 @@ impl GovernanceDao {
                 .extend_ttl(&lock_key, threshold, extend_to);
         }
     }
-
 }
 
 #[cfg(test)]

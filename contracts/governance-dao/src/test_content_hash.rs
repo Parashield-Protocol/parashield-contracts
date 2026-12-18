@@ -3,9 +3,7 @@
 
 use super::*;
 use soroban_sdk::{
-    testutils::Address as _,
-    token::StellarAssetClient,
-    Bytes, Env, IntoVal, Symbol, Val, Vec,
+    testutils::Address as _, token::StellarAssetClient, Bytes, Env, IntoVal, Symbol, Val, Vec,
 };
 
 struct HashFixture<'a> {
@@ -85,15 +83,23 @@ fn different_types_with_same_numeric_body_hash_differently() {
     assert_ne!(v_u32.get_tag() as u8, v_u64.get_tag() as u8);
     assert_ne!(v_u32.get_tag() as u8, v_bool.get_tag() as u8);
 
-    let h_u32 = GovernanceDao::proposal_content_hash(&env, &target, &func, &single_arg_vec(&env, v_u32));
-    let h_i32 = GovernanceDao::proposal_content_hash(&env, &target, &func, &single_arg_vec(&env, v_i32));
-    let h_u64 = GovernanceDao::proposal_content_hash(&env, &target, &func, &single_arg_vec(&env, v_u64));
-    let h_bool = GovernanceDao::proposal_content_hash(&env, &target, &func, &single_arg_vec(&env, v_bool));
+    let h_u32 =
+        GovernanceDao::proposal_content_hash(&env, &target, &func, &single_arg_vec(&env, v_u32));
+    let h_i32 =
+        GovernanceDao::proposal_content_hash(&env, &target, &func, &single_arg_vec(&env, v_i32));
+    let h_u64 =
+        GovernanceDao::proposal_content_hash(&env, &target, &func, &single_arg_vec(&env, v_u64));
+    let h_bool =
+        GovernanceDao::proposal_content_hash(&env, &target, &func, &single_arg_vec(&env, v_bool));
 
     let hashes = [h_u32, h_i32, h_u64, h_bool];
     for i in 0..hashes.len() {
         for j in (i + 1)..hashes.len() {
-            assert_ne!(hashes[i], hashes[j], "hashes at {} and {} must differ", i, j);
+            assert_ne!(
+                hashes[i], hashes[j],
+                "hashes at {} and {} must differ",
+                i, j
+            );
         }
     }
 }
@@ -170,13 +176,7 @@ fn empty_args_and_boundary_values_produce_distinct_hashes() {
     );
 
     let hashes = [
-        h_empty,
-        h_u32_zero,
-        h_u32_max,
-        h_i32_min,
-        h_i32_max,
-        h_false,
-        h_true,
+        h_empty, h_u32_zero, h_u32_max, h_i32_min, h_i32_max, h_false, h_true,
     ];
     for i in 0..hashes.len() {
         for j in (i + 1)..hashes.len() {
@@ -290,7 +290,8 @@ fn legacy_active_proposal_hash_blocks_duplicate_and_clears_on_cancel() {
     );
     env.as_contract(&f.dao_id, || {
         let new_hash = GovernanceDao::proposal_content_hash(&env, &f.target, &func, &args);
-        let legacy_hash = GovernanceDao::legacy_proposal_content_hash(&env, &f.target, &func, &args);
+        let legacy_hash =
+            GovernanceDao::legacy_proposal_content_hash(&env, &f.target, &func, &args);
         env.storage()
             .instance()
             .remove(&StorageKey::ActiveProposalHash(new_hash));

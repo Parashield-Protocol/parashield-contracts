@@ -4,7 +4,7 @@ use soroban_sdk::{contracttype, Address, BytesN, Symbol, Vec};
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PaginatedLps {
-    pub lps:         Vec<Address>,
+    pub lps: Vec<Address>,
     pub total_count: u32,
 }
 
@@ -22,8 +22,8 @@ pub enum PoolStatus {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PremiumSplit {
-    pub lp_bps:       i128,
-    pub treas_bps:    i128,
+    pub lp_bps: i128,
+    pub treas_bps: i128,
     pub backstop_bps: i128,
 }
 
@@ -31,24 +31,24 @@ pub struct PremiumSplit {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LpPosition {
-    pub provider:          Address,
+    pub provider: Address,
     /// Amount of USDC deposited (7-decimal stroops)
-    pub deposited:         i128,
+    pub deposited: i128,
     /// Pool-share tokens held (7-decimal, proportional to ownership)
-    pub shares:            i128,
+    pub shares: i128,
     /// Total accumulated premium yield already claimed by this LP
-    pub yield_claimed:     i128,
-    pub yield_debt:        i128,
-    pub deposited_at:      u64,
-    pub last_yield_claim:  u64,
+    pub yield_claimed: i128,
+    pub yield_debt: i128,
+    pub deposited_at: u64,
+    pub last_yield_claim: u64,
     /// Whether this LP has opted into compound yield (reinvest instead of claim).
-    pub compound_enabled:  bool,
+    pub compound_enabled: bool,
     /// Whether this LP has purchased optional insurance coverage for smart contract risk.
     /// Insured positions are protected against losses from contract bugs (e.g., infinite mints).
     /// Insurance premium is paid via reduced yield allocation.
     pub insurance_enabled: bool,
     /// Total insurance premium paid by this LP in stroops.
-    pub insurance_paid:    i128,
+    pub insurance_paid: i128,
 }
 
 /// A soulbound NFT representing an LP's position in the pool.
@@ -57,29 +57,29 @@ pub struct LpPosition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LpNft {
     /// Unique token ID (sequential, minted on first deposit).
-    pub token_id:    u64,
+    pub token_id: u64,
     /// The LP provider address.
-    pub provider:    Address,
+    pub provider: Address,
     /// Pool category this NFT represents.
-    pub category:    Symbol,
+    pub category: Symbol,
     /// Timestamp when the NFT was minted (first deposit).
-    pub minted_at:   u64,
+    pub minted_at: u64,
     /// Current share count held by this position.
-    pub shares:      i128,
+    pub shares: i128,
     /// Total deposited amount.
-    pub deposited:   i128,
+    pub deposited: i128,
     /// Whether the position is still active (shares > 0).
-    pub active:      bool,
+    pub active: bool,
 }
 
 /// A capital lock placed on the pool when a policy is active.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CapitalLock {
-    pub policy_id:   u128,
-    pub amount:      i128,
-    pub locked_at:   u64,
-    pub released:    bool,
+    pub policy_id: u128,
+    pub amount: i128,
+    pub locked_at: u64,
+    pub released: bool,
 }
 
 /// Aggregate pool stats exposed via queries.
@@ -87,13 +87,13 @@ pub struct CapitalLock {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PoolStats {
     /// Category: "crop" | "flight" | "disaster" | "defi"
-    pub category:             Symbol,
-    pub total_deposited:      i128,
-    pub total_locked:         i128,
-    pub total_shares:         i128,
-    pub accumulated_premium:  i128,
+    pub category: Symbol,
+    pub total_deposited: i128,
+    pub total_locked: i128,
+    pub total_shares: i128,
+    pub accumulated_premium: i128,
     pub accumulated_backstop: i128,
-    pub status:               PoolStatus,
+    pub status: PoolStatus,
 }
 
 /// Capacity limits governing how much risk the pool will take on.
@@ -179,13 +179,13 @@ pub struct ExitInfo {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Initialized {
-    pub admin:             Address,
-    pub usdc_token:        Address,
-    pub treasury:          Address,
-    pub backstop:          Address,
-    pub category:          Symbol,
-    pub policy_engine:     Address,
-    pub claims_processor:  Address,
+    pub admin: Address,
+    pub usdc_token: Address,
+    pub treasury: Address,
+    pub backstop: Address,
+    pub category: Symbol,
+    pub policy_engine: Address,
+    pub claims_processor: Address,
 }
 
 #[contracttype]
@@ -316,8 +316,8 @@ pub struct ContractUpgraded {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PremiumSplitUpdated {
-    pub lp_bps:       i128,
-    pub treas_bps:    i128,
+    pub lp_bps: i128,
+    pub treas_bps: i128,
     pub backstop_bps: i128,
 }
 
@@ -412,34 +412,34 @@ pub struct ParameterChangeCancelled {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LpNftMinted {
-    pub token_id:  u64,
-    pub provider:  Address,
-    pub category:  Symbol,
+    pub token_id: u64,
+    pub provider: Address,
+    pub category: Symbol,
     pub minted_at: u64,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LpNftUpdated {
-    pub token_id:  u64,
-    pub provider:  Address,
-    pub shares:    i128,
+    pub token_id: u64,
+    pub provider: Address,
+    pub shares: i128,
     pub deposited: i128,
-    pub active:    bool,
+    pub active: bool,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CompoundYieldToggled {
-    pub provider:  Address,
-    pub enabled:   bool,
+    pub provider: Address,
+    pub enabled: bool,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LpPositionTransferred {
-    pub from:   Address,
-    pub to:     Address,
+    pub from: Address,
+    pub to: Address,
     pub shares: i128,
     pub amount: i128,
 }
@@ -698,7 +698,6 @@ pub struct PositionLiquidated {
     pub amount_recovered: i128,
     pub collateralization_bps: u32,
 }
-
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, Bytes, BytesN, Symbol, Vec};
+use soroban_sdk::{contracttype, Address, Bytes, BytesN, String, Symbol, Vec};
 
 /// Reputation score for an oracle, tracking accuracy over time.
 #[contracttype]
@@ -84,7 +84,7 @@ pub struct TriggerCondition {
     /// Oracle data category: "weather", "flight", "disaster", "onchain"
     pub data_type: Symbol,
     /// Specific key: "rainfall:kisumu:2026-06", "flight:KQ100:2026-06-15"
-    pub key: Symbol,
+    pub key: String,
     /// Threshold in 7-decimal fixed point
     pub threshold: i128,
     pub comparison: TriggerComparison,
@@ -97,8 +97,8 @@ pub struct TriggerCondition {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OracleDataSubmission {
-    /// Specific measurement key — e.g., `symbol_short!("kis2606")`
-    pub key: Symbol,
+    /// Specific measurement key — e.g., `"rainfall:-0.0917,34.7680:2026-06"`
+    pub key: String,
     /// Observed value in 7-decimal fixed point
     pub value: i128,
     /// Reliability score 0-100
@@ -231,7 +231,7 @@ pub struct AggregationMethodUpdated {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FreshnessReport {
     pub data_type: Symbol,
-    pub key: Symbol,
+    pub key: String,
     /// True when at least `min_oracle_count` submissions are within the
     /// effective max age for this data type.
     pub is_fresh: bool,
@@ -297,7 +297,7 @@ pub struct ConsensusThresholdUpdated {
 pub struct OracleDataSubmitted {
     pub oracle: Address,
     pub data_type: Symbol,
-    pub key: Symbol,
+    pub key: String,
     pub value: i128,
     pub confidence: u32,
     pub timestamp: u64,
@@ -308,7 +308,6 @@ pub struct OracleDataSubmitted {
 pub struct AdminUpdated {
     pub new_admin: Address,
 }
-
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -433,7 +432,7 @@ pub struct DataTypeMaxTimestampAgeUpdated {
 pub struct OracleEncryptedDataSubmitted {
     pub oracle: Address,
     pub data_type: Symbol,
-    pub key: Symbol,
+    pub key: String,
     pub confidence: u32,
     pub timestamp: u64,
 }
@@ -527,7 +526,7 @@ pub struct CrossValidationFailed {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StalenessReport {
     pub data_type: Symbol,
-    pub key: Symbol,
+    pub key: String,
     /// Whether the data is considered stale overall.
     pub is_stale: bool,
     /// Age in seconds of the oldest fresh submission.
@@ -569,13 +568,12 @@ pub struct TemporalDecayConfig {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StaleDataDetected {
     pub data_type: Symbol,
-    pub key: Symbol,
+    pub key: String,
     pub stale_count: u32,
     pub total_count: u32,
     pub oldest_age: u64,
     pub max_age: u64,
 }
-
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -591,7 +589,7 @@ pub struct TemporalDecayConfigUpdated {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AggregatedDataWeighted {
     pub data_type: Symbol,
-    pub key: Symbol,
+    pub key: String,
     pub median_value: i128,
     /// Whether temporal decay weighting was applied.
     pub temporal_decay_applied: bool,
@@ -710,7 +708,7 @@ pub struct ChallengePeriodUpdated {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OracleReadingQuery {
     pub data_type: Symbol,
-    pub key: Symbol,
+    pub key: String,
     pub condition: TriggerCondition,
     pub staleness_threshold: u64,
 }
