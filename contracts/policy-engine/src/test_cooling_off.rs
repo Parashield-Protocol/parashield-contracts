@@ -116,6 +116,7 @@ fn batch_cannot_stack_same_key() {
         duration_days: 30u32,
         oracle_key: symbol_short!("kis2606"),
         payment_token: usdc.clone(),
+        start_time: None,
     };
     client.batch_buy_policy(&buyer, &soroban_sdk::vec![&env, item.clone(), item]);
 }

@@ -429,6 +429,35 @@ fn test_admin_cannot_buy_policy() {
 }
 
 #[test]
+fn test_settlement_roles_cannot_buy_policy() {
+    let (env, admin, oracle, usdc, contract_id) = setup();
+    let client = PolicyEngineClient::new(&env, &contract_id);
+    let pid = create_crop_product(&env, &client, &admin);
+    let guardian = Address::generate(&env);
+    let claims_processor = Address::generate(&env);
+    client.set_oracle_guardian(&admin, &guardian);
+    client.set_claims_processor(&admin, &claims_processor);
+    StellarAssetClient::new(&env, &usdc).mint(&guardian, &1_000_000_000i128);
+    StellarAssetClient::new(&env, &usdc).mint(&claims_processor, &1_000_000_000i128);
+
+    for buyer in [oracle, guardian, claims_processor].iter() {
+        let result = client.try_buy_policy(
+            buyer,
+            &pid,
+            &COVERAGE,
+            &30u32,
+            &symbol_short!("kis2606"),
+        );
+        assert_eq!(
+            result.unwrap_err().unwrap(),
+            soroban_sdk::Error::from_contract_error(
+                Error::PrivilegedAddressCannotBuyPolicy as u32
+            )
+        );
+    }
+}
+
+#[test]
 fn test_buy_policy_appears_in_user_list() {
     let (env, admin, _oracle, usdc, contract_id) = setup();
     let client = PolicyEngineClient::new(&env, &contract_id);
@@ -695,6 +724,15 @@ fn test_pay_claim_transfers_usdc() {
     // Verify status updated
     let policy = client.get_policy(&policy_id);
     assert_eq!(policy.status, PolicyStatus::Claimed);
+    let cancel_result = client.try_cancel_policy(
+        &buyer,
+        &policy_id,
+        &soroban_sdk::Bytes::from_slice(&env, b"claim already paid"),
+    );
+    assert_eq!(
+        cancel_result.unwrap_err().unwrap(),
+        soroban_sdk::Error::from_contract_error(Error::PolicyNotActive as u32)
+    );
 }
 
 /// pay_claim on an already-claimed policy must return AlreadyClaimed error,
