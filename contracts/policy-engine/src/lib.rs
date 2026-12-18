@@ -150,6 +150,8 @@ pub enum Error {
     /// An admin transfer was proposed while another one is still pending,
     /// which would reset the transfer timelock (issue #457).
     AdminTransferPending = 27,
+    /// Reserved to preserve the published error-code sequence.
+    Reserved28 = 28,
     EmptyBatch = 29,
     BatchTooLarge = 30,
     NotExpiringSoon = 31,
@@ -266,7 +268,7 @@ impl PolicyEngine {
                 &env,
                 env.current_contract_address().into_val(&env),
                 env.current_contract_address().into_val(&env),
-                0i128.into_val(&env),
+                1i128.into_val(&env),
             ],
         );
         if transfer_res.is_err() {
