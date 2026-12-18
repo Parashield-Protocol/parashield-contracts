@@ -36,7 +36,7 @@ pub use types::*;
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
 use parashield_common::{ADMIN_TRANSFER_TIMELOCK, TTL_EXTEND_TO, TTL_THRESHOLD, ZERO_ADDRESS};
 const DEFAULT_MAX_PRODUCTS_PER_POOL: u32 = 100;
-const CURRENT_STORAGE_VERSION: u32 = 4;
+const CURRENT_STORAGE_VERSION: u32 = 5;
 const MAX_BATCH_BUY: u32 = 20;
 const DEFAULT_EXPIRY_WARNING_WINDOW: u64 = 7 * 24 * 60 * 60;
 const MAX_EXPIRY_SCAN: u32 = 50;
@@ -109,6 +109,8 @@ enum StorageKey {
     CategoryRegistry,
     /// Maps oracle_data_type Symbol -> bool (whether registered) (issue #745)
     RegisteredOracleDataType(Symbol),
+    /// Maps each oracle data type to the trigger class accepted by its readings.
+    OracleDataTypeTriggerType(Symbol),
     /// Vec<Symbol> of all registered oracle data types (issue #745)
     OracleDataTypeRegistry,
     /// Per-product aggregated statistics maintained incrementally in O(1) (issue #821).
@@ -354,7 +356,18 @@ impl PolicyEngine {
             env.storage()
                 .persistent()
                 .set(&StorageKey::RegisteredOracleDataType(dt.clone()), &true);
-            Self::extend_to_max(&env, &StorageKey::RegisteredOracleDataType(dt));
+            Self::extend_to_max(&env, &StorageKey::RegisteredOracleDataType(dt.clone()));
+            let trigger_type = if dt == symbol_short!("flight")
+                || dt == symbol_short!("disaster")
+                || dt == symbol_short!("health")
+            {
+                TriggerType::Binary
+            } else {
+                TriggerType::Threshold
+            };
+            let trigger_key = StorageKey::OracleDataTypeTriggerType(dt);
+            env.storage().persistent().set(&trigger_key, &trigger_type);
+            Self::extend_to_max(&env, &trigger_key);
         }
         env.storage()
             .instance()
@@ -373,6 +386,9 @@ impl PolicyEngine {
     /// Set the Claims Processor address. Called once after deploying claims contract.
     pub fn set_claims_processor(env: Env, admin: Address, claims_processor: Address) {
         Self::require_admin(&env, &admin);
+        if env.storage().instance().has(&StorageKey::ClaimsProcessor) {
+            panic_with_error!(&env, Error::AlreadyInitialized);
+        }
         env.storage()
             .instance()
             .set(&StorageKey::ClaimsProcessor, &claims_processor);
@@ -565,29 +581,22 @@ impl PolicyEngine {
             panic_with_error!(&env, Error::UnregisteredOracleDataType);
         }
 
-        // SECURITY FIX: Validate oracle_data_type matches the product's trigger type.
-        // Mismatched data types would cause claim evaluation to fail or produce incorrect results.
-        // Binary triggers expect event-based data types (flight, disaster), while
-        // Threshold/Parametric triggers expect measurement data types (weather, onchain).
-        match params.trigger_type {
-            TriggerType::Binary => {
-                // Binary triggers work with discrete event data
-                if params.oracle_data_type != symbol_short!("flight")
-                    && params.oracle_data_type != symbol_short!("disaster")
-                    && params.oracle_data_type != symbol_short!("health")
-                {
-                    panic_with_error!(&env, Error::InvalidTriggerCombination);
-                }
-            }
-            TriggerType::Threshold | TriggerType::Parametric => {
-                // Threshold/Parametric triggers work with continuous measurement data
-                if params.oracle_data_type != symbol_short!("weather")
-                    && params.oracle_data_type != symbol_short!("onchain")
-                    && params.oracle_data_type != symbol_short!("defi")
-                {
-                    panic_with_error!(&env, Error::InvalidTriggerCombination);
-                }
-            }
+        let registered_trigger_type: Option<TriggerType> =
+            env.storage()
+                .persistent()
+                .get(&StorageKey::OracleDataTypeTriggerType(
+                    params.oracle_data_type.clone(),
+                ));
+        let trigger_type_matches = match (registered_trigger_type, &params.trigger_type) {
+            (Some(TriggerType::Binary), TriggerType::Binary) => true,
+            (
+                Some(TriggerType::Threshold | TriggerType::Parametric),
+                TriggerType::Threshold | TriggerType::Parametric,
+            ) => true,
+            _ => false,
+        };
+        if !trigger_type_matches {
+            panic_with_error!(&env, Error::InvalidTriggerCombination);
         }
 
         // SECURITY FIX: Validate premium_rate_bps is positive and within acceptable bounds.
@@ -1791,8 +1800,17 @@ impl PolicyEngine {
             .unwrap_or_else(|| Vec::new(&env))
     }
 
-    /// Admin-only: register a new oracle data type (issue #745).
-    pub fn register_oracle_data_type(env: Env, admin: Address, data_type: Symbol) {
+    /// Admin-only: register an oracle data type and its trigger class (issue #975).
+    ///
+    /// `Binary` is for event readings; `Threshold` and `Parametric` are for
+    /// measured readings. Registration also classifies existing data types
+    /// whose trigger class was not recorded by an older contract version.
+    pub fn register_oracle_data_type(
+        env: Env,
+        admin: Address,
+        data_type: Symbol,
+        trigger_type: TriggerType,
+    ) {
         Self::require_admin(&env, &admin);
 
         let key = StorageKey::RegisteredOracleDataType(data_type.clone());
@@ -1805,11 +1823,14 @@ impl PolicyEngine {
                 .instance()
                 .get(&StorageKey::OracleDataTypeRegistry)
                 .unwrap_or_else(|| Vec::new(&env));
-            types.push_back(data_type);
+            types.push_back(data_type.clone());
             env.storage()
                 .instance()
                 .set(&StorageKey::OracleDataTypeRegistry, &types);
         }
+        let trigger_key = StorageKey::OracleDataTypeTriggerType(data_type);
+        env.storage().persistent().set(&trigger_key, &trigger_type);
+        Self::extend_to_max(&env, &trigger_key);
     }
 
     /// Return true if `data_type` is currently registered (issue #745).
@@ -2639,6 +2660,10 @@ impl PolicyEngine {
                     Self::migrate_v3_to_v4(env);
                     version = 4;
                 }
+                4 => {
+                    Self::migrate_v4_to_v5(env);
+                    version = 5;
+                }
                 _ => panic_with_error!(env, Error::InvalidVersion),
             }
         }
@@ -2689,6 +2714,29 @@ impl PolicyEngine {
                         .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
                 }
             }
+        }
+    }
+
+    fn migrate_v4_to_v5(env: &Env) {
+        for data_type in [
+            symbol_short!("weather"),
+            symbol_short!("flight"),
+            symbol_short!("disaster"),
+            symbol_short!("onchain"),
+            symbol_short!("defi"),
+            symbol_short!("health"),
+        ] {
+            let trigger_type = if data_type == symbol_short!("flight")
+                || data_type == symbol_short!("disaster")
+                || data_type == symbol_short!("health")
+            {
+                TriggerType::Binary
+            } else {
+                TriggerType::Threshold
+            };
+            let key = StorageKey::OracleDataTypeTriggerType(data_type);
+            env.storage().persistent().set(&key, &trigger_type);
+            Self::extend_to_max(env, &key);
         }
     }
 

@@ -113,6 +113,7 @@ pub struct Policy {
     /// Specific oracle measurement key, e.g. symbol_short!("kis2606")
     pub oracle_key: Symbol,
     pub oracle_data_type: Symbol,
+    /// Oracle trigger terms are snapshotted from the product at purchase time.
     pub trigger_threshold: i128,
     pub trigger_comparison: TriggerComparison,
     pub start_time: u64,

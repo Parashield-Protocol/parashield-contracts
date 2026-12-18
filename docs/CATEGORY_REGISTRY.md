@@ -32,3 +32,18 @@ if !Self::is_category_registered(env.clone(), params.category.clone()) {
 }
 ```
 Any product submitted with an unregistered category is strictly rejected with `Error::InvalidCategory` (code 36).
+
+## Oracle Data Type Trigger Classes
+
+Oracle data types are registered with a trigger class through
+`register_oracle_data_type(admin, data_type, trigger_type)`. The registry is
+the source of truth used by `create_product`: `Binary` data types accept only
+binary triggers, while `Threshold` and `Parametric` data types accept measured
+triggers (`Threshold` or `Parametric`). The defaults classify `flight`,
+`disaster`, and `health` as `Binary`; `weather`, `onchain`, and `defi` are
+measured types. Custom data types must be assigned a class before products can
+use them.
+
+The v4-to-v5 policy-engine upgrade migration assigns classes to the built-in
+data types. Existing custom data types need to be re-registered with their
+trigger class before they can be used for new products.
