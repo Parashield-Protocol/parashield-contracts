@@ -168,6 +168,10 @@ pub(crate) enum StorageKey {
     ReinsurancePremiumPaid,
     /// Cumulative claims recovered from the reinsurer so far (i128).
     ReinsuranceRecovered,
+    /// Amount recovered for an individual policy (i128).
+    ReinsurancePolicyRecovered(u128),
+    /// Whether a policy lock was released due to a claim rather than expiry.
+    ClaimRelease(u128),
     /// Fee tier configuration — Symbol (tier name) → FeeTier.
     FeeTier(Symbol),
     /// Names of all registered fee tiers (Vec<Symbol>).
@@ -1497,6 +1501,8 @@ impl RiskPool {
         lock.released = true;
         env.storage().persistent().set(&StorageKey::Lock(policy_id), &lock);
         env.storage().persistent().extend_ttl(&StorageKey::Lock(policy_id), TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage().persistent().set(&StorageKey::ClaimRelease(policy_id), &true);
+        env.storage().persistent().extend_ttl(&StorageKey::ClaimRelease(policy_id), TTL_THRESHOLD, TTL_EXTEND_TO);
         let total_locked: i128 = env.storage().instance().get(&StorageKey::TotalLocked).unwrap_or(0);
         env.storage().instance().set(&StorageKey::TotalLocked, &(total_locked.saturating_sub(lock.amount)));
 
@@ -1653,7 +1659,8 @@ impl RiskPool {
     /// existing claim-settlement flow. `loss_amount` is the size of the
     /// claim payout being recovered against; only the portion above
     /// `attachment_point` is eligible, and the total ever recovered is
-    /// capped at `coverage_limit`.
+    /// capped at `coverage_limit`. Recovery is also limited to the released
+    /// claim lock for this policy, and cannot exceed that lock cumulatively.
     ///
     /// This never panics on "no coverage available" — an unconfigured,
     /// inactive, or exhausted arrangement simply recovers nothing (returns
@@ -1687,6 +1694,22 @@ impl RiskPool {
         if coverage_remaining <= 0 { return 0; }
 
         let requested = excess.min(coverage_remaining);
+        let claim_release: bool = env.storage().persistent()
+            .get(&StorageKey::ClaimRelease(policy_id)).unwrap_or(false);
+        if !claim_release {
+            return 0;
+        }
+        let lock: CapitalLock = match env.storage().persistent().get(&StorageKey::Lock(policy_id)) {
+            Some(lock) => lock,
+            None => return 0,
+        };
+        let policy_recovered: i128 = env.storage().persistent()
+            .get(&StorageKey::ReinsurancePolicyRecovered(policy_id)).unwrap_or(0);
+        let lock_remaining = lock.amount.saturating_sub(policy_recovered).max(0);
+        let requested = requested.min(lock_remaining);
+        if requested <= 0 {
+            return 0;
+        }
 
         let recovered = ReinsurerClient::new(&env, &config.reinsurer)
             .recover(&env.current_contract_address(), &policy_id, &requested)
@@ -1697,6 +1720,11 @@ impl RiskPool {
             .clamp(0, requested);
 
         if recovered > 0 {
+            let policy_total_recovered = policy_recovered.saturating_add(recovered);
+            let policy_recovery_key = StorageKey::ReinsurancePolicyRecovered(policy_id);
+            env.storage().persistent().set(&policy_recovery_key, &policy_total_recovered);
+            env.storage().persistent().extend_ttl(&policy_recovery_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+
             let total_deposited: i128 = env.storage().instance()
                 .get(&StorageKey::TotalDeposited).unwrap_or(0);
             env.storage().instance().set(

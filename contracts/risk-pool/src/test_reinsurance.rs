@@ -118,6 +118,22 @@ fn setup() -> (Env, RiskPoolClient<'static>, Address, Address, Address) {
     (env, pool, usdc_id, admin, claims_processor)
 }
 
+fn release_claim_lock(
+    env: &Env,
+    pool: &RiskPoolClient<'_>,
+    usdc: &Address,
+    claims_processor: &Address,
+    policy_id: u128,
+    amount: i128,
+) {
+    let provider = Address::generate(env);
+    let deposit = amount * 2;
+    token::StellarAssetClient::new(env, usdc).mint(&provider, &deposit);
+    pool.deposit(&provider, &deposit, &0i128, &false);
+    pool.lock_for_policy(claims_processor, &policy_id, &amount);
+    pool.release_for_claim(claims_processor, &policy_id);
+}
+
 #[test]
 fn set_reinsurance_requires_admin() {
     let (env, pool, _usdc, _admin, _cp) = setup();
@@ -183,6 +199,7 @@ fn loss_below_attachment_point_recovers_nothing() {
 
     pool.set_reinsurance(&admin, &reinsurer_id, &10_000_0000000i128, &1_000_000_0000000i128);
 
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 5_000_0000000i128);
     let recovered = pool.request_reinsurance_recovery(&claims_processor, &1u128, &5_000_0000000i128);
     assert_eq!(recovered, 0);
     assert_eq!(pool.get_reinsurance_stats().total_recovered, 0);
@@ -199,6 +216,7 @@ fn loss_above_attachment_point_recovers_the_excess() {
 
     pool.set_reinsurance(&admin, &reinsurer_id, &10_000_0000000i128, &1_000_000_0000000i128);
 
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 50_000_0000000i128);
     let deposited_before = pool.get_stats().total_deposited;
 
     // Loss of 50,000; attachment point 10,000 → excess of 40,000 eligible.
@@ -209,7 +227,7 @@ fn loss_above_attachment_point_recovers_the_excess() {
     assert_eq!(stats.total_recovered, 40_000_0000000i128);
     assert_eq!(stats.coverage_remaining, 1_000_000_0000000i128 - 40_000_0000000i128);
     assert_eq!(pool.get_stats().total_deposited, deposited_before + 40_000_0000000i128);
-    assert_eq!(token::Client::new(&env, &usdc).balance(&pool.address), 40_000_0000000i128);
+    assert_eq!(token::Client::new(&env, &usdc).balance(&pool.address), pool.get_stats().total_deposited);
 }
 
 /// Recovery never exceeds the cumulative `coverage_limit`, even across
@@ -224,15 +242,18 @@ fn recovery_is_capped_by_coverage_limit() {
     // Small lifetime coverage limit: 15,000.
     pool.set_reinsurance(&admin, &reinsurer_id, &0i128, &15_000_0000000i128);
 
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 10_000_0000000i128);
     let first = pool.request_reinsurance_recovery(&claims_processor, &1u128, &10_000_0000000i128);
     assert_eq!(first, 10_000_0000000i128);
 
     // Second claim requests 10,000 more, but only 5,000 of coverage remains.
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 2, 10_000_0000000i128);
     let second = pool.request_reinsurance_recovery(&claims_processor, &2u128, &10_000_0000000i128);
     assert_eq!(second, 5_000_0000000i128);
     assert_eq!(pool.get_reinsurance_stats().coverage_remaining, 0);
 
     // A third claim recovers nothing further — coverage is exhausted.
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 3, 10_000_0000000i128);
     let third = pool.request_reinsurance_recovery(&claims_processor, &3u128, &10_000_0000000i128);
     assert_eq!(third, 0);
 }
@@ -248,6 +269,7 @@ fn reinsurer_short_capacity_partial_recovery_is_recorded_honestly() {
 
     pool.set_reinsurance(&admin, &reinsurer_id, &0i128, &1_000_000_0000000i128);
 
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 10_000_0000000i128);
     let recovered = pool.request_reinsurance_recovery(&claims_processor, &1u128, &10_000_0000000i128);
     assert_eq!(recovered, 5_000_0000000i128); // stingy reinsurer only pays half
     assert_eq!(pool.get_reinsurance_stats().total_recovered, 5_000_0000000i128);
@@ -266,6 +288,7 @@ fn over_reporting_reinsurer_is_clamped_to_requested_amount() {
     // so a bug that trusted the return value verbatim would blow past it.
     pool.set_reinsurance(&admin, &reinsurer_id, &0i128, &12_000_0000000i128);
 
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 10_000_0000000i128);
     let recovered = pool.request_reinsurance_recovery(&claims_processor, &1u128, &10_000_0000000i128);
     // Requested 10,000; reinsurer reports 20,000 — clamped to 10,000.
     assert_eq!(recovered, 10_000_0000000i128);
@@ -285,11 +308,13 @@ fn inactive_reinsurance_recovers_nothing_but_keeps_config() {
     pool.set_reinsurance(&admin, &reinsurer_id, &0i128, &1_000_000_0000000i128);
     pool.set_reinsurance_active(&admin, &false);
 
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 10_000_0000000i128);
     let recovered = pool.request_reinsurance_recovery(&claims_processor, &1u128, &10_000_0000000i128);
     assert_eq!(recovered, 0);
     assert!(!pool.get_reinsurance().unwrap().active);
 
     pool.set_reinsurance_active(&admin, &true);
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 2, 10_000_0000000i128);
     let recovered = pool.request_reinsurance_recovery(&claims_processor, &2u128, &10_000_0000000i128);
     assert_eq!(recovered, 10_000_0000000i128);
 }
@@ -337,12 +362,14 @@ fn reinsurance_recovery_below_at_and_above_coverage_limit() {
     pool.set_reinsurance(&admin, &reinsurer_id, &attachment, &limit);
 
     // Exact attachment point: loss == 10,000 -> excess = 0 -> recovers 0.
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, attachment);
     assert_eq!(
         pool.request_reinsurance_recovery(&claims_processor, &1u128, &attachment),
         0
     );
 
     // Below limit: loss = 30,000 -> excess = 20,000 < 50,000 -> recovers 20,000.
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 2, 30_000_0000000i128);
     let r1 = pool.request_reinsurance_recovery(&claims_processor, &2u128, &30_000_0000000i128);
     assert_eq!(r1, 20_000_0000000i128);
     assert_eq!(pool.get_reinsurance_stats().total_recovered, 20_000_0000000i128);
@@ -353,13 +380,14 @@ fn reinsurance_recovery_below_at_and_above_coverage_limit() {
 
     // Repeated recovery hitting coverage_limit exactly:
     // loss = 40,000 -> excess = 30,000 == remaining 30,000 -> recovers 30,000.
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 3, 40_000_0000000i128);
     let r2 = pool.request_reinsurance_recovery(&claims_processor, &3u128, &40_000_0000000i128);
     assert_eq!(r2, 30_000_0000000i128);
     assert_eq!(pool.get_reinsurance_stats().total_recovered, limit);
     assert_eq!(pool.get_reinsurance_stats().coverage_remaining, 0);
     assert_eq!(
         token::Client::new(&env, &usdc).balance(&pool.address),
-        limit
+        pool.get_stats().total_deposited + limit
     );
 
     // Fresh pool: single claim with excess above coverage_limit (90,000 > 50,000)
@@ -371,9 +399,52 @@ fn reinsurance_recovery_below_at_and_above_coverage_limit() {
     pool2.set_reinsurance(&admin2, &reinsurer2, &attachment, &limit);
 
     // loss = 100,000 -> excess = 90,000, capped to coverage_limit = 50,000.
+    release_claim_lock(&env2, &pool2, &usdc2, &cp2, 1, 100_000_0000000i128);
     let r_cap = pool2.request_reinsurance_recovery(&cp2, &1u128, &100_000_0000000i128);
     assert_eq!(r_cap, limit);
     assert_eq!(pool2.get_reinsurance_stats().coverage_remaining, 0);
+}
+
+#[test]
+fn recovery_requires_a_claim_released_lock() {
+    let (env, pool, usdc, admin, claims_processor) = setup();
+    let reinsurer_id = env.register(MockReinsurer, ());
+    MockReinsurerClient::new(&env, &reinsurer_id).init(&usdc);
+    token::StellarAssetClient::new(&env, &usdc).mint(&reinsurer_id, &100_000_0000000i128);
+    pool.set_reinsurance(&admin, &reinsurer_id, &0i128, &100_000_0000000i128);
+
+    let provider = Address::generate(&env);
+    let deposit = 40_000_0000000i128;
+    token::StellarAssetClient::new(&env, &usdc).mint(&provider, &deposit);
+    pool.deposit(&provider, &deposit, &0i128, &false);
+    pool.lock_for_policy(&claims_processor, &1u128, &10_000_0000000i128);
+    pool.lock_for_policy(&claims_processor, &2u128, &10_000_0000000i128);
+    pool.release_for_expiry(&claims_processor, &1u128);
+
+    let expired = pool.request_reinsurance_recovery(&claims_processor, &1u128, &50_000_0000000i128);
+    let unreleased = pool.request_reinsurance_recovery(&claims_processor, &2u128, &50_000_0000000i128);
+
+    assert_eq!(expired, 0);
+    assert_eq!(unreleased, 0);
+    assert_eq!(pool.get_reinsurance_stats().total_recovered, 0);
+}
+
+#[test]
+fn recovery_is_capped_by_released_claim_lock_per_policy() {
+    let (env, pool, usdc, admin, claims_processor) = setup();
+    let reinsurer_id = env.register(MockReinsurer, ());
+    MockReinsurerClient::new(&env, &reinsurer_id).init(&usdc);
+    token::StellarAssetClient::new(&env, &usdc).mint(&reinsurer_id, &100_000_0000000i128);
+    pool.set_reinsurance(&admin, &reinsurer_id, &0i128, &100_000_0000000i128);
+    release_claim_lock(&env, &pool, &usdc, &claims_processor, 1, 10_000_0000000i128);
+
+    let first = pool.request_reinsurance_recovery(&claims_processor, &1u128, &50_000_0000000i128);
+    let second = pool.request_reinsurance_recovery(&claims_processor, &1u128, &50_000_0000000i128);
+
+    assert_eq!(first, 10_000_0000000i128);
+    assert_eq!(second, 0);
+    assert_eq!(pool.get_reinsurance_stats().total_recovered, 10_000_0000000i128);
+    assert_eq!(token::Client::new(&env, &usdc).balance(&pool.address), pool.get_stats().total_deposited);
 }
 
 /// Partial liquidation seizes shares proportional to undercollateralization
