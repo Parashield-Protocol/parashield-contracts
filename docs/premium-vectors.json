@@ -1,0 +1,75 @@
+{
+  "description": "Canonical Parashield annualized 365-day policy premium test vectors shared between contracts and backend quoting services (issue #997).",
+  "formula": "ceil((coverage_amount * premium_rate_bps * duration_days) / (365 * 10000))",
+  "base_days": 365,
+  "bps_denominator": 10000,
+  "divisor": 3650000,
+  "rounding": "ceil",
+  "legacy_deprecated_base_days": 30,
+  "vectors": [
+    {
+      "name": "worked_example_30d_500bps",
+      "coverage_amount": "1000000000",
+      "premium_rate_bps": 500,
+      "duration_days": 30,
+      "expected_premium": "4109590",
+      "legacy_30d_premium": "50000000"
+    },
+    {
+      "name": "full_year_365d_500bps",
+      "coverage_amount": "1000000000",
+      "premium_rate_bps": 500,
+      "duration_days": 365,
+      "expected_premium": "50000000",
+      "legacy_30d_premium": "608333334"
+    },
+    {
+      "name": "single_day_ceiling_1d_500bps",
+      "coverage_amount": "1000000000",
+      "premium_rate_bps": 500,
+      "duration_days": 1,
+      "expected_premium": "136987",
+      "legacy_30d_premium": "1666667"
+    },
+    {
+      "name": "minimum_bounds_100m_1bps_1d",
+      "coverage_amount": "100000000",
+      "premium_rate_bps": 1,
+      "duration_days": 1,
+      "expected_premium": "28",
+      "legacy_30d_premium": "334"
+    },
+    {
+      "name": "seasonal_crop_90d_300bps",
+      "coverage_amount": "10000000000",
+      "premium_rate_bps": 300,
+      "duration_days": 90,
+      "expected_premium": "73972603",
+      "legacy_30d_premium": "900000000"
+    },
+    {
+      "name": "monthly_30d_300bps",
+      "coverage_amount": "10000000000",
+      "premium_rate_bps": 300,
+      "duration_days": 30,
+      "expected_premium": "24657535",
+      "legacy_30d_premium": "300000000"
+    },
+    {
+      "name": "multi_year_730d_500bps",
+      "coverage_amount": "1000000000",
+      "premium_rate_bps": 500,
+      "duration_days": 730,
+      "expected_premium": "100000000",
+      "legacy_30d_premium": "1216666667"
+    },
+    {
+      "name": "high_rate_5000bps_180d",
+      "coverage_amount": "5000000000",
+      "premium_rate_bps": 5000,
+      "duration_days": 180,
+      "expected_premium": "1232876713",
+      "legacy_30d_premium": "15000000000"
+    }
+  ]
+}
