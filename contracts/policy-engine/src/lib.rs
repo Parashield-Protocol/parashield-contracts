@@ -1320,12 +1320,8 @@ impl PolicyEngine {
         if payout_amount < 0 || payout_amount > policy.coverage_amount {
             panic_with_error!(&env, Error::CoverageOutOfRange);
         }
-        let usdc: Address = env
-            .storage()
-            .instance()
-            .get(&StorageKey::UsdcToken)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-        let token_client = token::Client::new(&env, &usdc);
+        let product = Self::load_product(env, policy.product_id);
+        let token_client = token::Client::new(&env, &product.expected_token);
         if payout_amount > 0 {
             match token_client.try_transfer(
                 &env.current_contract_address(),

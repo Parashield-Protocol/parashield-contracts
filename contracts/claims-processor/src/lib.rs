@@ -1302,18 +1302,31 @@ impl ClaimsProcessor {
             effective_limit
         };
 
+        let policy_engine: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PolicyEngine)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+
         for i in 0..process_count {
             let claim_id = sorted_pending.get_unchecked(i);
 
             // Pre-check: skip claims that are no longer Pending without
-            // spending work on them.
+            // spending work on them, and isolate CoverageMismatch (#828, #993)
+            // so one corrupted claim never aborts the rest of the batch.
             let claim_opt: Option<Claim> = env.storage().persistent()
                 .get(&StorageKey::Claim(claim_id));
             let policy_id = match &claim_opt {
                 None => continue,
                 Some(c) if c.status != ClaimStatus::Pending => continue,
                 Some(c) if c.processed_at.is_some() => continue,
-                Some(c) => c.policy_id,
+                Some(c) => {
+                    let policy = PolicyEngineClient::new(&env, &policy_engine).get_policy(&c.policy_id);
+                    if c.coverage_amount != policy.coverage_amount {
+                        continue;
+                    }
+                    c.policy_id
+                }
             };
 
             let result = Self::auto_process_inner(&env, policy_id, None);
@@ -1657,6 +1670,10 @@ impl ClaimsProcessor {
         if installments_available <= schedule.paid_count {
             panic_with_error!(&env, Error::InvalidInput);
         }
+
+        let policy_engine_id = Self::policy_engine(&env);
+        let policy = PolicyEngineClient::new(&env, &policy_engine_id).get_policy(&claim.policy_id);
+        Self::assert_identity_satisfied(&env, policy.product_id, &claim);
 
         // Pay out all available installments
         let amount_to_pay = schedule.amount_per_installment
@@ -2340,7 +2357,17 @@ impl ClaimsProcessor {
         if claim.claimant != claimant {
             panic_with_error!(&env, Error::Unauthorized);
         }
-        if evidence_hashes.len() > MAX_EVIDENCE_FILES {
+        let key = StorageKey::ClaimEvidence(claim_id);
+        let mut combined: Vec<Bytes> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(&env));
+        let combined_len = combined
+            .len()
+            .checked_add(evidence_hashes.len())
+            .unwrap_or_else(|| panic_with_error!(&env, Error::EvidenceLimitExceeded));
+        if combined_len > MAX_EVIDENCE_FILES {
             panic_with_error!(&env, Error::EvidenceLimitExceeded);
         }
         for i in 0..evidence_hashes.len() {
@@ -2358,14 +2385,7 @@ impl ClaimsProcessor {
             if all_zeros {
                 panic_with_error!(&env, Error::InvalidEvidence);
             }
-        }
-        let key = StorageKey::ClaimEvidence(claim_id);
-        let mut combined: Vec<Bytes> = env.storage().persistent().get(&key).unwrap_or_else(|| Vec::new(&env));
-        for i in 0..evidence_hashes.len() {
-            combined.push_back(evidence_hashes.get_unchecked(i));
-        }
-        if combined.len() > MAX_EVIDENCE_FILES {
-            panic_with_error!(&env, Error::EvidenceLimitExceeded);
+            combined.push_back(hash);
         }
         env.storage().persistent().set(&key, &combined);
         env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
@@ -2553,15 +2573,10 @@ impl ClaimsProcessor {
         claim.payout_ready_at = None;
         env.storage().persistent().set(&StorageKey::Claim(claim_id), &claim);
 
-        // Execute the actual payout
-        let policy_engine: Address = env.storage().instance()
-            .get(&StorageKey::PolicyEngine)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        let policy_client = PolicyEngineClient::new(&env, &policy_engine_id);
         let risk_pool: Address = env.storage().instance()
             .get(&StorageKey::RiskPool)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-
-        let policy_client = PolicyEngineClient::new(&env, &policy_engine);
         if claim.status == ClaimStatus::PartiallyPaid {
             policy_client.pay_claim_amount(
                 &env.current_contract_address(),
