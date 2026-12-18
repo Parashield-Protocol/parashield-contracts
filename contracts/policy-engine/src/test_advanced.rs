@@ -423,6 +423,40 @@ fn cancellation_refunds_product_token_during_cooling_off_window() {
 }
 
 #[test]
+fn pay_claim_uses_product_expected_token() {
+    let (env, pe, admin, _oracle, user, usdc) = setup();
+    let alternate_token = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    token::StellarAssetClient::new(&env, &alternate_token).mint(&user, &10_000_0000000i128);
+    token::StellarAssetClient::new(&env, &alternate_token)
+        .mint(&pe.address, &1_000_000_0000000i128);
+    let mut params = basic_params(&env, &usdc);
+    params.expected_token = alternate_token.clone();
+    let product_id = pe.create_product(&admin, &params);
+    let claims_processor = Address::generate(&env);
+    pe.set_claims_processor(&admin, &claims_processor);
+    let policy_id = pe.buy_policy(
+        &user,
+        &product_id,
+        &500_0000000i128,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &alternate_token,
+    );
+
+    let user_alternate_before = token::Client::new(&env, &alternate_token).balance(&user);
+    let user_usdc_before = token::Client::new(&env, &usdc).balance(&user);
+    pe.pay_claim(&claims_processor, &policy_id);
+
+    assert_eq!(
+        token::Client::new(&env, &alternate_token).balance(&user) - user_alternate_before,
+        500_0000000i128
+    );
+    assert_eq!(token::Client::new(&env, &usdc).balance(&user), user_usdc_before);
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #29)")]
 fn batch_buy_policy_rejects_empty_batch() {
     let (env, pe, _admin, _oracle, user, _) = setup();
@@ -500,6 +534,41 @@ fn transfer_policy_moves_ownership_and_index() {
     let to_list = pe.get_user_policies(&to, &0u32, &10u32);
     assert_eq!(to_list.len(), 1);
     assert_eq!(to_list.get_unchecked(0), policy_id);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #25)")]
+fn transfer_policy_rejects_contract_policyholder() {
+    let (env, pe, admin, _oracle, user, usdc) = setup();
+    let contract_holder = env.register(PolicyEngine, ());
+    let prod_id = pe.create_product(&admin, &basic_params(&env, &usdc));
+    let policy_id = pe.buy_policy(
+        &user,
+        &prod_id,
+        &500_0000000i128,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &usdc,
+    );
+
+    pe.transfer_policy(&user, &contract_holder, &policy_id);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #25)")]
+fn buy_policy_rejects_contract_policyholder() {
+    let (env, pe, admin, _oracle, _user, usdc) = setup();
+    let contract_holder = env.register(PolicyEngine, ());
+    let prod_id = pe.create_product(&admin, &basic_params(&env, &usdc));
+
+    pe.buy_policy(
+        &contract_holder,
+        &prod_id,
+        &500_0000000i128,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &usdc,
+    );
 }
 
 #[test]
