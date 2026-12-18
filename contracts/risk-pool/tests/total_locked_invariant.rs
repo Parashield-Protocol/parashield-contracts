@@ -98,7 +98,7 @@ fn double_release_is_rejected_and_leaves_accounting_unchanged() {
     assert_eq!(after_first, deposited);
 
     let second = f.pool.try_release_for_claim(&f.claims_processor, &7);
-    assert_eq!(second, Err(Ok(Error::AlreadyReleased)));
+    assert_eq!(second, Err(Ok(Error::AlreadyReleased.into())));
     assert_eq!(f.pool.get_available_liquidity(), after_first);
 }
 
@@ -110,6 +110,6 @@ fn lock_beyond_available_capital_is_rejected() {
 
     f.pool.lock_for_policy(&f.claims_processor, &1, &150_000);
     let over = f.pool.try_lock_for_policy(&f.claims_processor, &2, &(deposited));
-    assert_eq!(over, Err(Ok(Error::Undercollateralized)));
+    assert_eq!(over, Err(Ok(Error::Undercollateralized.into())));
     assert_eq!(f.pool.get_available_liquidity(), deposited - 150_000);
 }

@@ -204,6 +204,13 @@ For each version bump, document:
 
 ### OracleVerifier
 - Oracle data points are stored by (data_type, key)
+- **`key` changed from `Symbol` to `String` (#992).** This changes the ABI of
+  every function taking a `key`, the `key` field of events, and the storage keys
+  `DataPoints`, `EncryptedDataPoints`, `LastReadingTimestamp` and
+  `LastKeySubmission`. There is no on-chain migration: entries written under a
+  `Symbol` key become unreachable, and oracles must resubmit current readings.
+  Deploy the oracle-verifier and claims-processor together, and switch clients to
+  `ScVal::String` at the same time
 - Migrations should iterate through all data points
 
 ### GovernanceDao

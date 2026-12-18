@@ -547,7 +547,7 @@ fn liquidate_position_rejects_ineligible_positions() {
     // 1. No locked capital -> position_liability == 0 -> rejected (#11).
     assert_eq!(
         pool.try_liquidate_position(&admin, &lp1),
-        Err(Ok(Error::Undercollateralized))
+        Err(Ok(Error::Undercollateralized.into()))
     );
 
     // 2. Lock 50% (100 of 200 USDC): available = 100, locked = 100 ->
@@ -555,7 +555,7 @@ fn liquidate_position_rejects_ineligible_positions() {
     pool.lock_for_policy(&admin, &1u128, &100_0000000i128);
     assert_eq!(
         pool.try_liquidate_position(&admin, &lp1),
-        Err(Ok(Error::Undercollateralized))
+        Err(Ok(Error::Undercollateralized.into()))
     );
 }
 
@@ -584,7 +584,7 @@ fn liquidate_position_rejects_unauthorized_caller_without_blanket_auth() {
     }]);
 
     let res = pool.try_liquidate_position(&outsider, &lp1);
-    assert_eq!(res, Err(Ok(Error::Unauthorized)));
+    assert_eq!(res, Err(Ok(Error::Unauthorized.into())));
     assert_eq!(pool.get_position(&lp1).unwrap().shares, 100_0000000i128);
 }
 

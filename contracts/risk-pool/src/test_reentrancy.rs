@@ -105,6 +105,12 @@ fn reentrancy_guard_resets_after_normal_call() {
 
 // ── Issue #822: transfer_position reentrancy guard tests ──────────────────────
 
+use yield_token::{ReentrantYieldToken, ReentrantYieldTokenClient};
+
+// Own module: `#[contractimpl]` items would clash with `MaliciousToken`'s.
+mod yield_token {
+use super::*;
+
 /// Stateful mock token that tracks balances accurately (so `deposit` and
 /// `receive_premium` succeed during setup) and, once armed, attempts a
 /// reentrant call into `RiskPool` during `transfer` (such as `pay_out_yield`).
@@ -181,6 +187,7 @@ impl ReentrantYieldToken {
             panic_with_error!(&env, Error::Reentrancy);
         }
     }
+}
 }
 
 fn contract_error<T, E>(

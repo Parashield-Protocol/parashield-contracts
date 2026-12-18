@@ -28,6 +28,8 @@ pub use types::*;
 
 // ─── Cross-contract client interfaces ────────────────────────────────────────
 
+// Not called yet: LP delegation is configurable but does not count toward votes.
+#[allow(dead_code)]
 #[soroban_sdk::contractclient(name = "RiskPoolClient")]
 trait IRiskPool {
     fn get_delegated_shares(env: Env, provider: Address) -> i128;
@@ -50,7 +52,11 @@ const CURRENT_STORAGE_VERSION: u32 = 2;
 const MAX_VOTING_PERIOD: u64 = 30 * 24 * 3_600;
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
 use parashield_common::{TTL_THRESHOLD, TTL_EXTEND_TO};
-/// Minimum delay after vote_end before finalize() can be called
+/// Minimum delay after vote_end before finalize() can be called.
+///
+/// This is the value in effect. It shadows the unused 24-hour
+/// `types::FINALIZE_DELAY`.
+#[allow(hidden_glob_reexports)]
 const FINALIZE_DELAY: u64 = 300; // 5 minutes
 /// Minimum readability floor for proposal entries (30 days at 5 s/ledger).
 const MIN_PROPOSAL_TTL_LEDGERS: u32 = (GOVERNANCE_TTL_BUFFER_SECONDS / LEDGER_SECONDS) as u32;
@@ -211,7 +217,6 @@ pub enum Error {
     NoDelegation = 27,
     AlreadyDelegated = 28,
     WeightAlreadyCounted = 29,
-    TooManyDelegators = 30,
     ProposalNotExpired = 33,
     TemplateNotFound = 34,
     TemplateInactive = 35,
@@ -682,7 +687,7 @@ impl GovernanceDao {
             .unwrap_or_else(|| Vec::new(&env));
 
         if delegators.len() >= MAX_DELEGATORS {
-            panic_with_error!(&env, Error::TooManyDelegators);
+            panic_with_error!(&env, Error::LimitReached);
         }
         delegators.push_back(delegator.clone());
 
@@ -839,7 +844,6 @@ impl GovernanceDao {
     /// another address to vote again ("token cycling"). The locked amount
     /// is released later via `withdraw_tokens`, once the proposal is no
     /// longer Active. Each address may vote at most once per proposal.
-
     pub fn vote(env: Env, voter: Address, proposal_id: u64, choice: VoteChoice) {
         voter.require_auth();
 
@@ -1828,7 +1832,7 @@ impl GovernanceDao {
         if enabled && floor_bps >= config.quorum_bps {
             panic_with_error!(&env, Error::InvalidQuorumDecay);
         }
-        if enabled && (floor_bps < MIN_QUORUM_BPS || floor_bps > MAX_QUORUM_BPS) {
+        if enabled && !(MIN_QUORUM_BPS..=MAX_QUORUM_BPS).contains(&floor_bps) {
             panic_with_error!(&env, Error::QuorumTooLow);
         }
         if enabled && (window == 0 || window > MAX_PARTICIPATION_WINDOW) {
@@ -2618,6 +2622,7 @@ impl GovernanceDao {
     /// Query the risk pool for any LP share delegation the voter may have.
     /// Returns the delegated LP share count, or 0 if no risk pool is
     /// configured or the voter has no delegation.
+    #[allow(dead_code)]
     fn get_delegated_lp_weight(env: &Env, voter: &Address) -> i128 {
         let risk_pool_addr: Address = match env.storage().instance().get(&StorageKey::RiskPool) {
             Some(addr) => addr,
@@ -3226,11 +3231,11 @@ impl GovernanceDao {
         }
     }
 
-    /// Extend TTL on `Vote(id, voter)` and `LockedBalance(id, voter)` so vote
+    /// Extend TTL on `VoteRecord(id, voter)` and `LockedBalance(id, voter)` so vote
     /// and lock records stay aligned with their proposal (#900).
     fn extend_vote_ttl(env: &Env, proposal: &Proposal, voter: &Address, timelock: u64) {
         let (threshold, extend_to) = Self::proposal_ttl_params(env, proposal, timelock);
-        let vote_key = StorageKey::Vote(proposal.id, voter.clone());
+        let vote_key = StorageKey::VoteRecord(proposal.id, voter.clone());
         if env.storage().persistent().has(&vote_key) {
             env.storage()
                 .persistent()

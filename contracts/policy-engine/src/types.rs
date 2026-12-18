@@ -176,8 +176,20 @@ pub struct ProductPaused {
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProductUnpaused {
+    pub product_id: u128,
+}
+
+/// Emitted when a product is permanently retired. Carries everything the
+/// retirement releases — the name and the `(category, oracle_key)` slot — so
+/// indexers need not look the product up (#990).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProductDeprecated {
     pub product_id: u128,
+    pub name: String,
+    pub category: Symbol,
+    pub oracle_key: Symbol,
 }
 
 #[contracttype]

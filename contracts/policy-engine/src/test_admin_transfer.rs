@@ -5,7 +5,7 @@
 #![cfg(test)]
 
 use super::*;
-use soroban_sdk::{symbol_short, testutils::{Address as _, Ledger}, Env};
+use soroban_sdk::{testutils::{Address as _, Ledger}, Env};
 use parashield_common::ADMIN_TRANSFER_TIMELOCK;
 
 fn setup() -> (Env, Address, PolicyEngineClient<'static>) {

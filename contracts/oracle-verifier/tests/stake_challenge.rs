@@ -29,7 +29,6 @@ struct TestFixture {
     env: Env,
     admin: Address,
     oracle: Address,
-    token_admin: Address,
     token_addr: Address,
     client: OracleVerifierClient<'static>,
 }
@@ -60,7 +59,6 @@ fn setup_stake_fixture() -> TestFixture {
         env,
         admin,
         oracle,
-        token_admin,
         token_addr,
         client,
     }

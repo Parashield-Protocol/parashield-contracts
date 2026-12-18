@@ -22,7 +22,7 @@ fn setup() -> (Env, Address, Address, PolicyEngineClient<'static>) {
 
 fn params(name: Symbol, category: Symbol, oracle_key: Symbol, expected_token: Address) -> CreateProductParams {
     CreateProductParams {
-        name,
+        name: soroban_sdk::String::from_str(expected_token.env(), &name.to_string()),
         category,
         oracle_key,
         expected_token,

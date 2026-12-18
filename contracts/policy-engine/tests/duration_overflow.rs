@@ -27,7 +27,7 @@ fn buy_policy_scheduled_time_overflow_returns_overflow_error() {
     let pid = client.create_product(
         &admin,
         &CreateProductParams {
-            name: symbol_short!("p_crop"),
+            name: soroban_sdk::String::from_str(&env, "p_crop"),
             category: symbol_short!("crop"),
             oracle_key: symbol_short!("kis2606"),
             expected_token: usdc.clone(),

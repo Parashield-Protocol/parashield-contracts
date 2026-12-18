@@ -27,7 +27,7 @@ make lint
 ## PR Checklist
 
 - [ ] `make test` passes
-- [ ] `make lint` passes with zero warnings
+- [ ] `make fmt-check` and `make lint` pass with zero warnings (both are enforced by CI)
 - [ ] New public functions have a short doc comment explaining the invariants
 - [ ] Error codes do not collide with existing ones
 - [ ] Persistent storage keys are documented in the StorageKey enum comment

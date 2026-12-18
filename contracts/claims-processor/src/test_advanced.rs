@@ -7,7 +7,7 @@ extern crate std;
 use super::*;
 use parashield_oracle_verifier::{OracleVerifier, OracleVerifierClient};
 use parashield_policy_engine::{
-    CreateProductParams, PolicyEngine, PolicyEngineClient, TriggerComparison, TriggerType,
+    CreateProductParams, PolicyEngine, PolicyEngineClient, PolicyStatus, TriggerComparison, TriggerType,
 };
 use parashield_risk_pool::{RiskPool, RiskPoolClient};
 use soroban_sdk::{
@@ -49,7 +49,7 @@ impl ReentrantPayoutToken {
     pub fn reentry_blocked(env: Env) -> bool {
         env.storage()
             .instance()
-            .get(&symbol_short!("reentry_blocked"))
+            .get(&symbol_short!("blocked"))
             .unwrap_or(false)
     }
 
@@ -90,7 +90,7 @@ impl ReentrantPayoutToken {
         };
         env.storage()
             .instance()
-            .set(&symbol_short!("reentry_blocked"), &blocked);
+            .set(&symbol_short!("blocked"), &blocked);
     }
 }
 
@@ -214,7 +214,7 @@ fn buy_crop_policy(w: &World, buyer: &Address, product_id: u128) -> u128 {
     StellarAssetClient::new(&w.env, &w.usdc).mint(&w.pool_id, &10_000_000_000i128);
     StellarAssetClient::new(&w.env, &w.usdc).mint(&w.policy_id, &20_000_000_000i128);
     // Deposit to pool and lock coverage for the policy
-    RiskPoolClient::new(&w.env, &w.pool_id).deposit(&buyer, &10_000_000_000i128, &0i128, &false);
+    RiskPoolClient::new(&w.env, &w.pool_id).deposit(buyer, &10_000_000_000i128, &0i128, &false);
 
     let policy_id = PolicyEngineClient::new(&w.env, &w.policy_id).buy_policy(
         buyer,
@@ -235,7 +235,7 @@ fn submit_rainfall(w: &World, mm_7dec: i128) {
     OracleVerifierClient::new(&w.env, &w.oracle_id).submit_data(
         &w.oracle_w,
         &symbol_short!("weather"),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&w.env, "kis2606"),
         &mm_7dec,
         &95u32,
         &w.env.ledger().timestamp(),
@@ -418,7 +418,7 @@ fn test_staleness_threshold_boundary() {
     OracleVerifierClient::new(&env, &oracle_id).submit_data(
         &oracle_wallet,
         &symbol_short!("weather"),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&env, "kis2606"),
         &20_000_000,
         &95u32,
         &env.ledger().timestamp(),
@@ -656,14 +656,14 @@ fn run_migrations_accepts_sequenced_supported_versions() {
 }
 
 #[test]
-#[should_panic(expected = "invalid migration version")]
+#[should_panic(expected = "Error(Contract, #11)")]
 fn run_migrations_rejects_downgrade() {
     let env = Env::default();
     ClaimsProcessor::run_migrations(&env, 2, 1);
 }
 
 #[test]
-#[should_panic(expected = "invalid migration version")]
+#[should_panic(expected = "Error(Contract, #11)")]
 fn run_migrations_rejects_unsupported_target() {
     let env = Env::default();
     ClaimsProcessor::run_migrations(&env, 1, 4);
@@ -1246,7 +1246,7 @@ fn claim_payout_blocks_reentry_during_token_transfer() {
     OracleVerifierClient::new(&env, &oracle_id).submit_data(
         &oracle_wallet,
         &symbol_short!("weather"),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&env, "kis2606"),
         &20_000_000i128,
         &95u32,
         &env.ledger().timestamp(),

@@ -136,7 +136,7 @@ fn submit_rainfall(w: &World, mm_7dec: i128) {
     OracleVerifierClient::new(&w.env, &w.oracle_id).submit_data(
         &w.oracle_w,
         &symbol_short!("weather"),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&w.env, "kis2606"),
         &mm_7dec,
         &95u32,
         &w.env.ledger().timestamp(),
@@ -1094,12 +1094,12 @@ fn overdue_claims_can_be_listed() {
     let (w, claim_id, _buyer) = pending_claim();
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
 
-    assert_eq!(cp.get_escalatable_claims().len(), 0, "nothing overdue yet");
+    assert_eq!(cp.get_escalatable_claims(&0, &10).len(), 0, "nothing overdue yet");
 
     let now = w.env.ledger().timestamp();
     w.env.ledger().set_timestamp(now + 7 * 24 * 60 * 60 + 1);
 
-    let overdue = cp.get_escalatable_claims();
+    let overdue = cp.get_escalatable_claims(&0, &10);
     assert_eq!(overdue.len(), 1);
     assert_eq!(overdue.get_unchecked(0), claim_id);
 }
@@ -1115,7 +1115,7 @@ fn an_escalated_claim_leaves_the_pending_queue() {
 
     // A keeper sweeping pending claims should not keep retrying one that has
     // been handed to manual review.
-    assert_eq!(cp.get_escalatable_claims().len(), 0);
+    assert_eq!(cp.get_escalatable_claims(&0, &10).len(), 0);
 }
 
 
@@ -1733,7 +1733,6 @@ fn test_admin_claim_attempt_writes_nothing() {
     assert_eq!(cp.get_pending_claims().len(), 0);
 }
 
-/// An ordinary policyholder is unaffected — the guard is scoped to the
 // ── Claimant may not be the zero address (issue #586) ──────────────────────────
 
 /// The all-zero Stellar account address has no private key, so a claim
@@ -1787,7 +1786,7 @@ fn test_payout_delay_within_bounds() {
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let delay: u64 = 365 * 24 * 60 * 60; // Exact max
     cp.set_payout_delay(&w.admin, &delay);
-    assert_eq!(cp.get_payout_delay(), delay as u64);
+    assert_eq!(cp.get_payout_delay(), delay);
 }
 
 #[test]
@@ -2100,9 +2099,9 @@ fn test_auto_process_first_ever_call_succeeds_without_rate_limiting() {
 }
 
 /// 2. An AlreadyProcessed call leaves the cooldown untouched:
-/// If a settled claim already exists for the policy, calling auto_process returns
-/// AlreadyProcessed but does NOT write AutoProcessLastTime.
-/// Therefore, a subsequent legitimate call right after is not rate-limited.
+///    If a settled claim already exists for the policy, calling auto_process returns
+///    AlreadyProcessed but does NOT write AutoProcessLastTime.
+///    Therefore, a subsequent legitimate call right after is not rate-limited.
 #[test]
 fn test_auto_process_already_processed_leaves_cooldown_untouched() {
     let w = deploy();
@@ -2179,9 +2178,9 @@ fn test_auto_process_immediate_second_call_rejected_with_rate_limit() {
 }
 
 /// 4. Exact cooldown boundary (pin the inclusive / exclusive behavior):
-/// Cooldown is strictly `< last_processed + cooldown_secs`.
-/// At `now == last_processed + cooldown_secs - 1`, it panics with RateLimitExceeded.
-/// At `now == last_processed + cooldown_secs`, the cooldown has elapsed and call is allowed.
+///    Cooldown is strictly `< last_processed + cooldown_secs`.
+///    At `now == last_processed + cooldown_secs - 1`, it panics with RateLimitExceeded.
+///    At `now == last_processed + cooldown_secs`, the cooldown has elapsed and call is allowed.
 #[test]
 fn test_auto_process_exact_cooldown_boundary() {
     let w = deploy();
@@ -2208,8 +2207,8 @@ fn test_auto_process_exact_cooldown_boundary() {
 }
 
 /// 5. Regression test for #832: verify that an AlreadyProcessed return leaves
-/// AutoProcessLastTime unset. Under the old buggy ordering where AutoProcessLastTime
-/// was written before the idempotency check, AutoProcessLastTime would have been Some(now).
+///    AutoProcessLastTime unset. Under the old buggy ordering where AutoProcessLastTime
+///    was written before the idempotency check, AutoProcessLastTime would have been Some(now).
 #[test]
 fn test_auto_process_regression_already_processed_does_not_consume_cooldown() {
     let w = deploy();

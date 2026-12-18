@@ -157,7 +157,7 @@ fn submit_rainfall(w: &World, mm_7dec: i128) {
     OracleVerifierClient::new(&w.env, &w.oracle_id).submit_data(
         &w.oracle_w,
         &symbol_short!("weather"),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&w.env, "kis2606"),
         &mm_7dec,
         &95u32,
         &w.env.ledger().timestamp(),
@@ -465,7 +465,7 @@ fn identity_requirement_gates_settlement_and_delayed_payout() {
     // Settlement fails while claimant identity is unverified (#994).
     assert_eq!(
         contract_error(cp.try_process_claim(&w.keeper, &claim_id, &None)),
-        Some(Error::IdentityNotVerified as u32),
+        Some(Error::IdentityNotVerified.into()),
     );
     assert_eq!(cp.get_claim(&claim_id).status, ClaimStatus::Pending);
 
@@ -506,7 +506,7 @@ fn submit_claim_evidence_appends_and_enforces_combined_limit() {
     }
     assert_eq!(
         contract_error(cp.try_submit_claim_evidence(&claim_id, &buyer, &overflow_batch)),
-        Some(Error::EvidenceLimitExceeded as u32),
+        Some(Error::EvidenceLimitExceeded.into()),
     );
     assert_eq!(cp.get_claim_evidence(&claim_id).len(), 2);
 }

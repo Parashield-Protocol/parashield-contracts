@@ -8,7 +8,7 @@ use soroban_sdk::{
     token, Address, Env, Symbol,
 };
 
-use crate::{Error, ExitStatus, RiskPool, RiskPoolClient};
+use crate::{ExitStatus, RiskPool, RiskPoolClient};
 
 const DELAY: u64 = 3_600;
 const AMOUNT: i128 = 100_0000000;

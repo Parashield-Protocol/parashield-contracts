@@ -1964,7 +1964,7 @@ impl RiskPool {
         env.storage()
             .instance()
             .get(&StorageKey::DynamicFeeConfig)
-            .unwrap_or_else(|| DynamicFeeConfig {
+            .unwrap_or(DynamicFeeConfig {
                 base_fee_bps: 0,
                 max_fee_bps: 1000,
                 min_fee_bps: 0,
@@ -2259,7 +2259,7 @@ impl RiskPool {
     /// passed/executed proposal — a real design decision, not made here.
     pub fn update_premium_split(env: Env, admin: Address, lp_bps: i128, treas_bps: i128, backstop_bps: i128) {
         Self::require_admin(&env, &admin);
-        if lp_bps < 0 || lp_bps > 10_000 || treas_bps < 0 || treas_bps > 10_000 || backstop_bps < 0 || backstop_bps > 10_000 {
+        if !(0..=10_000).contains(&lp_bps) || !(0..=10_000).contains(&treas_bps) || !(0..=10_000).contains(&backstop_bps) {
             panic_with_error!(&env, Error::InvalidSplit);
         }
         if lp_bps + treas_bps + backstop_bps != 10_000 {
@@ -2283,7 +2283,7 @@ impl RiskPool {
         backstop_bps: i128,
     ) {
         Self::require_admin(&env, &admin);
-        if lp_bps < 0 || lp_bps > 10_000 || treas_bps < 0 || treas_bps > 10_000 || backstop_bps < 0 || backstop_bps > 10_000 {
+        if !(0..=10_000).contains(&lp_bps) || !(0..=10_000).contains(&treas_bps) || !(0..=10_000).contains(&backstop_bps) {
             panic_with_error!(&env, Error::InvalidSplit);
         }
         if lp_bps + treas_bps + backstop_bps != 10_000 {
@@ -3655,7 +3655,7 @@ impl RiskPool {
             return;
         }
         let usdc: Address = env.storage().instance().get(&StorageKey::UsdcToken).unwrap();
-        token::Client::new(&env, &usdc)
+        token::Client::new(env, &usdc)
             .transfer(&env.current_contract_address(), provider, &amount);
 
         env.events().publish(
@@ -3673,7 +3673,7 @@ impl RiskPool {
     /// Multi-byte UTF-8 character names are accepted up to 32 characters.
     pub fn set_pool_name(env: Env, admin: Address, name: String) {
         Self::require_admin(&env, &admin);
-        if name.len() == 0 || name.len() > MAX_POOL_NAME_LEN {
+        if name.is_empty() || name.len() > MAX_POOL_NAME_LEN {
             panic_with_error!(&env, Error::NameTooLong);
         }
         env.storage().instance().set(&StorageKey::PoolName, &name);

@@ -11,6 +11,51 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # Separate from build-and-test so style and lint failures are reported even
+  # when a test fails, and vice versa (#986).
+  fmt:
+    name: Rustfmt
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Check formatting
+        working-directory: contracts
+        run: cargo fmt --all -- --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            contracts/target
+          key: ${{ runner.os }}-clippy-${{ hashFiles('contracts/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-clippy-
+
+      - name: Run Clippy
+        working-directory: contracts
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
   build-and-test:
     name: Build & Test (Soroban)
     runs-on: ubuntu-latest
@@ -49,10 +94,6 @@ jobs:
 
       - name: Validate deploy script arguments
         run: ./scripts/validate_deploy_args.sh
-
-      - name: Run Clippy
-        working-directory: contracts
-        run: cargo clippy --all-targets -- -D warnings
 
   shellcheck:
     name: Shell Script Linting

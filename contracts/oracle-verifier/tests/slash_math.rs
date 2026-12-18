@@ -26,7 +26,6 @@ fn weather() -> Symbol {
 }
 
 struct Fixture {
-    env: Env,
     admin: Address,
     oracle: Address,
     client: OracleVerifierClient<'static>,
@@ -54,7 +53,7 @@ fn fixture(stake: i128) -> Fixture {
     client.add_oracle(&admin, &oracle, &weather(), &50u32);
     client.stake(&oracle, &weather(), &stake);
 
-    Fixture { env, admin, oracle, client }
+    Fixture { admin, oracle, client }
 }
 
 const STAKES: [i128; 6] = [1, 3, 7, 999_999, 1_000_000, 3_333_333];
@@ -64,7 +63,7 @@ fn slash_conserves_stake_for_boundary_amounts() {
     for &stake in STAKES.iter() {
         // Amounts below, at, and above the stake, plus a large overshoot.
         let requests = [1, stake - 1, stake, stake + 1, stake.saturating_mul(2)];
-        for &request in requests.iter().filter(|r| *r > 0) {
+        for &request in requests.iter().filter(|r| **r > 0) {
             let f = fixture(stake);
             f.client.slash_oracle(&f.admin, &f.oracle, &weather(), &request, &symbol_short!("bad"));
 

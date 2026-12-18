@@ -29,12 +29,14 @@ pub use types::*;
 
 // ─── Cross-contract client interfaces ────────────────────────────────────────
 
+#[allow(dead_code)] // only the generated client is used
 #[soroban_sdk::contractclient(name = "RiskPoolClient")]
 trait IRiskPool {
     fn release_for_claim(env: Env, caller: Address, policy_id: u128);
     fn release_for_expiry(env: Env, caller: Address, policy_id: u128);
 }
 
+#[allow(dead_code)] // only the generated client is used
 #[soroban_sdk::contractclient(name = "PolicyEngineClient")]
 trait IPolicyEngine {
     fn get_policy(env: Env, policy_id: u128) -> parashield_policy_engine::Policy;
@@ -44,12 +46,13 @@ trait IPolicyEngine {
     fn expire_policy(env: Env, caller: Address, policy_id: u128);
 }
 
+#[allow(dead_code)] // only the generated client is used
 #[soroban_sdk::contractclient(name = "OracleVerifierClient")]
 trait IOracleVerifier {
     fn verify_trigger_fresh(
         env: Env,
         data_type: soroban_sdk::Symbol,
-        key: soroban_sdk::Symbol,
+        key: soroban_sdk::String,
         condition: parashield_oracle_verifier::TriggerCondition,
         max_age_seconds: u64,
     ) -> bool;
@@ -1027,7 +1030,7 @@ impl ClaimsProcessor {
         // Batch verify all readings in ONE cross-contract call
         let results = Self::batch_verify_oracle_readings(env.clone(), queries.clone());
 
-        let mut trigger_met = if require_all { true } else { false };
+        let mut trigger_met = require_all;
         for i in 0..results.len() {
             let r = results.get_unchecked(i);
             if require_all {
@@ -1242,7 +1245,7 @@ impl ClaimsProcessor {
         }
         
         // FAIRNESS FIX: Get pending claims list - maintained in FIFO order
-        let mut pending: Vec<u128> = env.storage().instance()
+        let pending: Vec<u128> = env.storage().instance()
             .get(&StorageKey::PendingClaims)
             .unwrap_or_else(|| Vec::new(&env));
         
@@ -2229,9 +2232,9 @@ impl ClaimsProcessor {
 
     /// Run storage migrations from old_version to new_version.
     /// Each migration function handles a specific version transition.
-    pub(crate) fn run_migrations(_env: &Env, old_version: u32, new_version: u32) {
+    pub(crate) fn run_migrations(env: &Env, old_version: u32, new_version: u32) {
         if old_version >= new_version || new_version > 3 {
-            panic!("invalid migration version");
+            panic_with_error!(env, Error::InvalidVersion);
         }
     }
 
@@ -2249,7 +2252,7 @@ impl ClaimsProcessor {
     pub fn set_escalation_threshold(env: Env, admin: Address, threshold: u64) {
         Self::require_admin(&env, &admin);
 
-        if threshold < MIN_ESCALATION_THRESHOLD || threshold > MAX_ESCALATION_THRESHOLD {
+        if !(MIN_ESCALATION_THRESHOLD..=MAX_ESCALATION_THRESHOLD).contains(&threshold) {
             panic_with_error!(&env, Error::InvalidThresholdValue);
         }
 
@@ -2268,7 +2271,7 @@ impl ClaimsProcessor {
     pub fn set_category_escalation(env: Env, admin: Address, category: Symbol, threshold: u64) {
         Self::require_admin(&env, &admin);
 
-        if threshold < MIN_ESCALATION_THRESHOLD || threshold > MAX_ESCALATION_THRESHOLD {
+        if !(MIN_ESCALATION_THRESHOLD..=MAX_ESCALATION_THRESHOLD).contains(&threshold) {
             panic_with_error!(&env, Error::InvalidThresholdValue);
         }
 
@@ -2956,9 +2959,10 @@ impl ClaimsProcessor {
             .get(&StorageKey::StalenessThreshold)
             .unwrap_or(604_800u64);
 
+        let oracle_key = Self::oracle_key_to_string(env, &policy.oracle_key);
         let condition = parashield_oracle_verifier::TriggerCondition {
             data_type:   policy.oracle_data_type.clone(),
-            key:         policy.oracle_key.clone(),
+            key:         oracle_key.clone(),
             threshold:   policy.trigger_threshold,
             comparison:  map_comparison(&policy.trigger_comparison),
             tolerance:   0,  // Standard comparison without tolerance
@@ -2969,12 +2973,22 @@ impl ClaimsProcessor {
         let trigger_met = OracleVerifierClient::new(env, &oracle_verifier)
             .verify_trigger_fresh(
                 &policy.oracle_data_type,
-                &policy.oracle_key,
+                &oracle_key,
                 &condition,
                 &staleness_threshold,
             );
 
         Self::settle_claim_with_trigger_result(env, claim, policy, trigger_met, partial_payout_bps)
+    }
+
+    /// Policies store `oracle_key` as a short `Symbol`, while the oracle
+    /// verifier keys readings by `String` (#992). Convert at the boundary; the
+    /// text is unchanged, so `Symbol("kis2606")` matches `String("kis2606")`.
+    fn oracle_key_to_string(env: &Env, key: &Symbol) -> soroban_sdk::String {
+        match SymbolStr::try_from_val(env, &key.to_symbol_val()) {
+            Ok(s) => soroban_sdk::String::from_str(env, s.as_ref()),
+            Err(_) => panic_with_error!(env, Error::InvalidInput),
+        }
     }
 
     /// Internal settlement logic shared by single-reading and multi-reading claim flows (#683).
@@ -3082,8 +3096,6 @@ impl ClaimsProcessor {
 
         result
     }
-
-    /// Remove a claim id from the pending queue, if present.
 
     /// Return the stored Policy Engine contract address, panicking with
     /// `NotInitialized` if the contract has not been set up yet.
@@ -3524,7 +3536,7 @@ fn is_well_formed_strkey(bytes: &[u8]) -> bool {
     }
     bytes[1..]
         .iter()
-        .all(|&b| (b >= b'A' && b <= b'Z') || (b >= b'2' && b <= b'7'))
+        .all(|&b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b))
 }
 
 #[cfg(test)]

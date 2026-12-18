@@ -94,12 +94,12 @@ fn setup() -> World {
 
 /// Worst case: every reading is on its own data type (nothing shared in the
 /// footprint), every data type has the maximum number of oracles, and every
-/// symbol is the maximum 32 bytes.
+/// data type (32 bytes) and key (64 bytes) is as long as allowed.
 fn worst_case_queries(w: &World, count: u32) -> Vec<OracleReadingQuery> {
     let mut queries = Vec::new(&w.env);
     for n in 0..count {
         let data_type = Symbol::new(&w.env, &format!("data_type_padded_to_32_bytes_{n:03}"));
-        let key = Symbol::new(&w.env, &format!("query_key_padded_to_32_bytes_{n:03}"));
+        let key = String::from_str(&w.env, &format!("{n:0>64}"));
         for _ in 0..MAX_ORACLES_PER_DATA_TYPE {
             let node = Address::generate(&w.env);
             w.oracle.add_oracle(&w.admin, &node, &data_type, &100);

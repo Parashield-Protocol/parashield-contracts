@@ -817,7 +817,7 @@ fn run_proposal(
         target,
         &Symbol::new(env, "update"),
         &args,
-        &Bytes::from_slice(&env, b"Impact analysis: no material risk identified."),
+        &Bytes::from_slice(env, b"Impact analysis: no material risk identified."),
     );
 
     for (voter, choice) in votes.iter() {
@@ -2393,7 +2393,6 @@ fn test_proposal_ttl_scales_with_voting_and_timelock_periods() {
         &target,
         &Symbol::new(&env, "update"),
         &Vec::new(&env),
-        &ProposalKind::Standard,
         &Bytes::from_slice(&env, b"impact"),
     );
 
@@ -2415,7 +2414,6 @@ fn test_proposal_ttl_scales_with_voting_and_timelock_periods() {
         &target,
         &Symbol::new(&env, "update"),
         &Vec::new(&env),
-        &ProposalKind::Standard,
         &Bytes::from_slice(&env, b"impact-long"),
     );
 
@@ -2435,7 +2433,7 @@ fn test_proposal_ttl_scales_with_voting_and_timelock_periods() {
     let vote_ttl = env.as_contract(&dao.address, || {
         env.storage()
             .persistent()
-            .get_ttl(&StorageKey::Vote(long_id, v1.clone()))
+            .get_ttl(&StorageKey::VoteRecord(long_id, v1.clone()))
     });
     let lock_ttl = env.as_contract(&dao.address, || {
         env.storage()
@@ -2462,7 +2460,6 @@ fn test_proposal_ttl_clamped_at_max_and_survives_to_execution() {
         &target,
         &Symbol::new(&env, "update"),
         &Vec::new(&env),
-        &ProposalKind::Standard,
         &Bytes::from_slice(&env, b"impact"),
     );
 
@@ -2485,10 +2482,9 @@ fn test_terminal_proposal_keeps_readability_floor() {
         &target,
         &Symbol::new(&env, "update"),
         &Vec::new(&env),
-        &ProposalKind::Standard,
         &Bytes::from_slice(&env, b"impact"),
     );
-    dao.cancel_proposal(&admin, &pid);
+    dao.cancel(&admin, &pid);
 
     let ttl = env.as_contract(&dao.address, || {
         env.storage().persistent().get_ttl(&StorageKey::Proposal(pid))

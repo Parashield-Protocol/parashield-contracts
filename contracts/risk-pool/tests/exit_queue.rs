@@ -1,4 +1,5 @@
 #![cfg(test)]
+#![allow(clippy::inconsistent_digit_grouping)]
 
 //! Issue #458: risk-pool exit-queue concurrency coverage.
 //!

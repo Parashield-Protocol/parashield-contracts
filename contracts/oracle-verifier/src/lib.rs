@@ -22,7 +22,7 @@ extern crate alloc;
 #[cfg_attr(feature = "library", allow(unused_imports))]
 use soroban_sdk::{
     xdr::ToXdr, contract, contracterror, contractimpl, contracttype, panic_with_error, token, Address, Bytes,
-    BytesN, Env, Symbol, SymbolStr, TryFromVal, Vec,
+    BytesN, Env, String, Symbol, SymbolStr, TryFromVal, Vec,
 };
 
 pub mod types;
@@ -44,16 +44,18 @@ const MAX_DATA_POINTS: u32 = 100;
 
 /// Maximum length, in bytes, of the `key` a submission may carry (issue #565).
 ///
-/// Soroban caps `Symbol` at 32 bytes, so this is the widest key the host can
-/// even hand the contract — the bound is enforced here rather than left
-/// implicit in a host rule, because a key is half of a persistent storage key
-/// (`DataPoints(data_type, key)`). An unbounded key space is a storage-bloat
+/// Keys are `String`, which the host does not bound, so the limit has to be
+/// enforced here (issue #992): a key is half of a persistent storage key
+/// (`DataPoints(data_type, key)`). 64 bytes fits every key the backend
+/// produces (e.g. `temperature:-90.000000,-180.000000:2026-12`) while keeping
+/// the widest entry, `LastReadingTimestamp(data_type, key, oracle)`, inside
+/// the network's 250-byte ledger-key limit. An unbounded key space is a storage-bloat
 /// vector: every distinct key a registered oracle invents is a new persistent
 /// entry the protocol pays rent on, and the oracles that would have to be
 /// trusted to police it are exactly the ones feeding claims. The same check
 /// also rejects the empty key, which would otherwise collapse every reading
 /// for a data_type into one shared bucket that any oracle can overwrite.
-const MAX_KEY_LEN: usize = 32;
+const MAX_KEY_LEN: u32 = 64;
 
 /// Default outlier-rejection threshold, expressed as a *multiplier* of the
 /// median absolute deviation (MAD) in basis points: 10_000 = 1.0x the MAD,
@@ -84,7 +86,7 @@ const DEFAULT_OUTLIER_THRESHOLD_MULTIPLIER_BPS: u32 = 50_000;
 /// - health:    health metrics = 10^9 (DEFAULT_HEALTH_MAX)
 /// - onchain:   on-chain balances / TVL = 10^21 (DEFAULT_ONCHAIN_MAX)
 /// - defi:      DeFi protocol values / TVL = 10^21 (DEFAULT_DEFI_MAX, also matches
-///              policy-engine's MAX_TRIGGER_THRESHOLD of 10^21)
+///   policy-engine's MAX_TRIGGER_THRESHOLD of 10^21)
 ///
 /// Overflow headroom: with MAX_WEIGHT = 100_000 and MAX_DATA_POINTS = 100, the worst-case
 /// weighted sum in aggregation is 10^21 * 100_000 * 100 = 10^28, which easily fits within
@@ -133,7 +135,7 @@ enum StorageKey {
     /// OracleEntry for (data_type, oracle_address)
     Oracle(Symbol, Address),
     /// Vec<OracleDataPoint> — all submissions for (data_type, key)
-    DataPoints(Symbol, Symbol),
+    DataPoints(Symbol, String),
     /// Vec<Address> — registered oracle addresses for a specific data_type
     OracleList(Symbol),
     /// Global minimum confidence threshold (u32)
@@ -155,7 +157,7 @@ enum StorageKey {
     /// published for a specific (data_type, key) stream. Any subsequent
     /// `submit_data` must carry a strictly greater `timestamp` or a stale
     /// reading could silently overwrite a fresher one (issue #775).
-    LastReadingTimestamp(Symbol, Symbol, Address),
+    LastReadingTimestamp(Symbol, String, Address),
     /// Token used for oracle stake deposits (Address). Unset = staking disabled.
     StakeToken,
     /// Minimum stake (i128) an oracle must hold for a data_type before
@@ -197,7 +199,7 @@ enum StorageKey {
     /// Vec<EncryptedOracleDataPoint> — ciphertext submissions for
     /// (data_type, key), stored separately from plaintext `DataPoints` since
     /// they are never aggregated or compared on-chain.
-    EncryptedDataPoints(Symbol, Symbol),
+    EncryptedDataPoints(Symbol, String),
     /// Maximum age (in seconds) for oracle submission timestamps to be accepted.
     /// Submissions older than `now - MaxTimestampAge` are rejected. Defaults to
     /// 90 days. Admin-configurable via `set_max_timestamp_age`.
@@ -248,7 +250,7 @@ enum StorageKey {
     /// Timestamp (u64) of an oracle's last accepted submission for a specific
     /// (data_type, key) stream — used to enforce `MinSubmitInterval` per stream
     /// rather than across all keys of a data_type (issue #834).
-    LastKeySubmission(Symbol, Symbol, Address),
+    LastKeySubmission(Symbol, String, Address),
     /// Expected maximum silence window (seconds) before withholding data incurs
     /// a missed-slot penalty (#1000). 0 or unset = disabled.
     HeartbeatInterval,
@@ -301,7 +303,8 @@ pub enum Error {
     /// An admin transfer was proposed while another one is still pending,
     /// which would reset the transfer timelock (issue #457).
     AdminTransferPending = 30,
-    /// A data_type or key Symbol was empty or longer than 32 bytes (#502).
+    /// A `data_type` was empty or longer than 32 bytes (#502), or a `key` was
+    /// empty or longer than `MAX_KEY_LEN` bytes (#565, #992).
     InvalidSymbolLength = 31,
     /// The data_type is paused: submissions and trigger checks are refused.
     DataTypePaused = 32,
@@ -1094,7 +1097,7 @@ impl OracleVerifier {
     ///
     /// A key with no submissions at all reports `is_fresh: false` and
     /// `newest_age: u64::MAX` rather than failing.
-    pub fn check_freshness(env: Env, data_type: Symbol, key: Symbol) -> FreshnessReport {
+    pub fn check_freshness(env: Env, data_type: Symbol, key: String) -> FreshnessReport {
         let points: Vec<OracleDataPoint> = env
             .storage()
             .persistent()
@@ -1146,7 +1149,7 @@ impl OracleVerifier {
     /// Data is considered stale when its age exceeds the effective max_age
     /// for the data type. If more than half the submissions are stale, the
     /// entire data set is flagged as stale.
-    pub fn check_staleness(env: Env, data_type: Symbol, key: Symbol) -> StalenessReport {
+    pub fn check_staleness(env: Env, data_type: Symbol, key: String) -> StalenessReport {
         let points: Vec<OracleDataPoint> = env
             .storage()
             .persistent()
@@ -1421,7 +1424,7 @@ impl OracleVerifier {
         env.storage().instance().remove(&key);
 
         // Remove from targets list
-        let mut targets: Vec<Symbol> = env
+        let targets: Vec<Symbol> = env
             .storage()
             .instance()
             .get(&StorageKey::CrossValidationTargets(source_type.clone()))
@@ -1471,7 +1474,7 @@ impl OracleVerifier {
     /// Called internally after aggregation to detect inconsistent oracle data
     /// across correlated feeds. Panics with `CrossValidationFailed` if any
     /// rule is violated.
-    fn check_cross_validation(env: &Env, source_type: &Symbol, key: &Symbol) {
+    fn check_cross_validation(env: &Env, source_type: &Symbol, key: &String) {
         let targets: Vec<Symbol> = env
             .storage()
             .instance()
@@ -1693,7 +1696,7 @@ impl OracleVerifier {
     pub fn get_aggregated_for_region(
         env: Env,
         data_type: Symbol,
-        key: Symbol,
+        key: String,
         max_age_seconds: u64,
         target_region: Symbol,
     ) -> AggregatedData {
@@ -1755,7 +1758,7 @@ impl OracleVerifier {
         }
 
         let slice = &mut values[..count];
-        slice.sort_by(|a, b| a.0.cmp(&b.0));
+        slice.sort_by_key(|a| a.0);
 
         let half_weight = total_effective_weight / 2;
         let mut accum: u32 = 0;
@@ -2445,7 +2448,7 @@ impl OracleVerifier {
     /// guardians are explicitly configured.
     pub fn set_guardians(env: Env, admin: Address, guardians: Vec<Address>, threshold: u32) {
         Self::require_admin(&env, &admin);
-        if threshold as u32 > guardians.len() {
+        if threshold > guardians.len() {
             panic_with_error!(&env, Error::InvalidThreshold);
         }
         env.storage().instance().set(&StorageKey::Guardians, &guardians);
@@ -2591,8 +2594,16 @@ impl OracleVerifier {
     /// values is returned.
     ///
     /// - `data_type`: category — "weather", "flight", "onchain", "disaster"
-    /// - `key`: specific measurement — "rainfall:kisumu:2026-06", "flight:KQ100:2026-06-15".
-    ///   Must be non-empty and at most [`MAX_KEY_LEN`] bytes (#565).
+    /// - `key`: specific measurement — "rainfall:-0.0917,34.7680:2026-06",
+    ///   "flight:KQ100:2026-06-15". Must be non-empty and at most
+    ///   [`MAX_KEY_LEN`] bytes (#565).
+    ///
+    ///   **`key` is a `String`, not a `Symbol` (#992).** Clients must encode it
+    ///   as `ScVal::String` — `nativeToScVal(key, { type: 'string' })` in the JS
+    ///   SDK. A `Symbol` only allows `[A-Za-z0-9_]` and 32 characters, so it
+    ///   cannot carry the `:`, `,`, `.` and `-` these keys use. The host does not
+    ///   convert between the two: an `ScVal::Symbol` key is rejected before
+    ///   this function runs. `data_type` remains a `Symbol`.
     /// - `value`: 7-decimal fixed point (same precision as Stellar assets)
     /// - `confidence`: 0-100 reliability score
     /// - `timestamp`: Unix timestamp of the real-world observation
@@ -2600,7 +2611,7 @@ impl OracleVerifier {
         env: Env,
         oracle: Address,
         data_type: Symbol,
-        key: Symbol,
+        key: String,
         value: i128,
         confidence: u32,
         timestamp: u64,
@@ -2654,7 +2665,7 @@ impl OracleVerifier {
     /// Admin-only: Invalidate all oracle data points for a given (data_type, key) pair.
     /// This removes bad or stale data from storage, preventing it from being used
     /// in future trigger verifications or aggregations.
-    pub fn invalidate_data(env: Env, admin: Address, data_type: Symbol, key: Symbol) {
+    pub fn invalidate_data(env: Env, admin: Address, data_type: Symbol, key: String) {
         Self::require_admin(&env, &admin);
         
         let storage_key = StorageKey::DataPoints(data_type.clone(), key.clone());
@@ -2682,7 +2693,7 @@ impl OracleVerifier {
         env: Env,
         oracle: Address,
         data_type: Symbol,
-        key: Symbol,
+        key: String,
         ciphertext: Bytes,
         nonce: BytesN<12>,
         confidence: u32,
@@ -2789,7 +2800,7 @@ impl OracleVerifier {
 
     /// Return all encrypted submissions stored for (data_type, key), for an
     /// off-chain consumer holding the decryption key to decrypt and verify.
-    pub fn get_encrypted_data(env: Env, data_type: Symbol, key: Symbol) -> Vec<EncryptedOracleDataPoint> {
+    pub fn get_encrypted_data(env: Env, data_type: Symbol, key: String) -> Vec<EncryptedOracleDataPoint> {
         env.storage()
             .persistent()
             .get(&StorageKey::EncryptedDataPoints(data_type, key))
@@ -2797,7 +2808,7 @@ impl OracleVerifier {
     }
 
     /// Return the retained plaintext readings for (data_type, key).
-    pub fn get_data_points(env: Env, data_type: Symbol, key: Symbol) -> Vec<OracleDataPoint> {
+    pub fn get_data_points(env: Env, data_type: Symbol, key: String) -> Vec<OracleDataPoint> {
         env.storage()
             .persistent()
             .get(&StorageKey::DataPoints(data_type, key))
@@ -2805,7 +2816,7 @@ impl OracleVerifier {
     }
 
     /// Resolve conflicting oracle readings for the same key using consensus/median (#689).
-    pub fn resolve_conflicting_readings(env: Env, data_type: Symbol, key: Symbol) -> i128 {
+    pub fn resolve_conflicting_readings(env: Env, data_type: Symbol, key: String) -> i128 {
         Self::get_median_value(&env, &data_type, &key)
     }
 
@@ -2831,7 +2842,7 @@ impl OracleVerifier {
     pub fn verify_trigger(
         env: Env,
         data_type: Symbol,
-        key: Symbol,
+        key: String,
         condition: TriggerCondition,
     ) -> bool {
         Self::require_data_type_active(&env, &data_type);
@@ -2925,7 +2936,7 @@ impl OracleVerifier {
     pub fn verify_trigger_with_confidence(
         env: Env,
         data_type: Symbol,
-        key: Symbol,
+        key: String,
         condition: TriggerCondition,
     ) -> (bool, AggregatedData) {
         Self::require_data_type_active(&env, &data_type);
@@ -2949,7 +2960,7 @@ impl OracleVerifier {
     pub fn reputation_weighted_confidence(
         env: Env,
         data_type: Symbol,
-        key: Symbol,
+        key: String,
     ) -> u32 {
         let points: Vec<OracleDataPoint> = env
             .storage()
@@ -2999,7 +3010,7 @@ impl OracleVerifier {
 
     /// Return the most recent submission from any oracle for (data_type, key).
     /// Panics with NoDataAvailable if no submissions exist.
-    pub fn get_data(env: Env, data_type: Symbol, key: Symbol) -> OracleDataPoint {
+    pub fn get_data(env: Env, data_type: Symbol, key: String) -> OracleDataPoint {
         let points: Vec<OracleDataPoint> = env
             .storage()
             .persistent()
@@ -3025,7 +3036,7 @@ impl OracleVerifier {
     }
 
     /// Return aggregated statistics across all oracle submissions for (data_type, key).
-    pub fn get_aggregated(env: Env, data_type: Symbol, key: Symbol) -> AggregatedData {
+    pub fn get_aggregated(env: Env, data_type: Symbol, key: String) -> AggregatedData {
         // When EncryptionRequired is enabled for this data type, old plaintext
         // submissions stored before the flag was set must not be included in
         // aggregation — they would leak sensitive data alongside new encrypted
@@ -3054,7 +3065,6 @@ impl OracleVerifier {
 
         let mut values = [(0i128, 0u32); 100];
         let mut timestamps = [0u64; 100];
-        let mut total_weight: u32 = 0;
         let mut n = 0;
 
         let mut oracle_count = 0u32;
@@ -3086,14 +3096,13 @@ impl OracleVerifier {
                         values[n] = (p.value, entry.weight);
                         timestamps[n] = p.timestamp;
                         n += 1;
-                        total_weight += entry.weight;
                     }
                 }
             }
         }
 
         n = Self::filter_outliers(&env, &data_type, &mut values, &mut timestamps, n);
-        total_weight = values[0..n].iter().map(|&(_, wt)| wt).sum();
+        let total_weight: u32 = values[0..n].iter().map(|&(_, wt)| wt).sum();
 
         let min_oracle_count: u32 = env
             .storage()
@@ -3154,7 +3163,7 @@ impl OracleVerifier {
     pub fn verify_trigger_fresh(
         env: Env,
         data_type: Symbol,
-        key: Symbol,
+        key: String,
         condition: TriggerCondition,
         max_age_seconds: u64,
     ) -> bool {
@@ -3295,7 +3304,7 @@ impl OracleVerifier {
         env: Env,
         oracle: Address,
         data_type: Symbol,
-        submissions: Vec<(Symbol, i128, u32, u64)>,
+        submissions: Vec<(String, i128, u32, u64)>,
     ) {
         Self::require_oracle_for_plain_submit(&env, &oracle, &data_type);
         let now = env.ledger().timestamp();
@@ -3358,7 +3367,7 @@ impl OracleVerifier {
         env: &Env,
         oracle: &Address,
         data_type: &Symbol,
-        key: &Symbol,
+        key: &String,
         value: i128,
         confidence: u32,
         timestamp: u64,
@@ -3371,7 +3380,7 @@ impl OracleVerifier {
         }
 
         // Check global MAX_DATA_VALUE first so `value.abs()` cannot overflow on `i128::MIN`.
-        if value > MAX_DATA_VALUE || value < -MAX_DATA_VALUE {
+        if !(-MAX_DATA_VALUE..=MAX_DATA_VALUE).contains(&value) {
             panic_with_error!(env, Error::InvalidInput);
         }
         // SECURITY FIX (issue #839): Validate data_value against per-data-type range.
@@ -3514,8 +3523,8 @@ impl OracleVerifier {
             rep.accurate_submissions += 1;
         }
         // Calculate score as basis points (0-1000)
-        if rep.total_submissions > 0 {
-            rep.score = ((rep.accurate_submissions * 1000) / rep.total_submissions) as u32;
+        if let Some(score) = (rep.accurate_submissions * 1000).checked_div(rep.total_submissions) {
+            rep.score = score as u32;
         }
         rep.last_updated = env.ledger().timestamp();
 
@@ -3591,7 +3600,7 @@ impl OracleVerifier {
     fn require_strictly_newer_reading(
         env: &Env,
         data_type: &Symbol,
-        key: &Symbol,
+        key: &String,
         oracle: &Address,
         new_timestamp: u64,
     ) {
@@ -3614,7 +3623,7 @@ impl OracleVerifier {
     fn record_reading_timestamp(
         env: &Env,
         data_type: &Symbol,
-        key: &Symbol,
+        key: &String,
         oracle: &Address,
         timestamp: u64,
     ) {
@@ -3638,7 +3647,7 @@ impl OracleVerifier {
     fn enforce_rate_limit(
         env: &Env,
         data_type: &Symbol,
-        key: &Symbol,
+        key: &String,
         oracle: &Address,
         now: u64,
     ) {
@@ -3769,15 +3778,8 @@ impl OracleVerifier {
     ///
     /// Applied by every entry point that writes a `(data_type, key)` storage
     /// entry, so a key is bounded before it can be persisted rather than after.
-    fn validate_key_len(env: &Env, key: &Symbol) {
-        let key_str: Result<SymbolStr, _> = SymbolStr::try_from_val(env, &key.to_symbol_val());
-        let len = match key_str {
-            Ok(s) => s.len(),
-            // Not representable as a symbol string, so it cannot name a
-            // measurement anyone could read back.
-            Err(_) => panic_with_error!(env, Error::InvalidSymbolLength),
-        };
-        if len == 0 || len > MAX_KEY_LEN {
+    fn validate_key_len(env: &Env, key: &String) {
+        if key.is_empty() || key.len() > MAX_KEY_LEN {
             panic_with_error!(env, Error::InvalidSymbolLength);
         }
     }
@@ -3963,8 +3965,8 @@ impl OracleVerifier {
         // otherwise the filtered set (and the median computed from it) would
         // be order-dependent (issue #455).
         let mut order = [0usize; 100];
-        for i in 0..n {
-            order[i] = i;
+        for (i, slot) in order.iter_mut().enumerate().take(n) {
+            *slot = i;
         }
         let order_slice = &mut order[0..n];
         order_slice.sort_by(|&a, &b| {
@@ -4026,7 +4028,7 @@ impl OracleVerifier {
     fn store_plain_reading(
         env: &Env,
         data_type: &Symbol,
-        key: &Symbol,
+        key: &String,
         new_point: OracleDataPoint,
         now: u64,
         max_data_age: u64,
@@ -4072,7 +4074,7 @@ impl OracleVerifier {
     /// filter and `MinOracleCount` gate that `get_median_value` applies
     /// internally, so callers that need to skip rather than panic on missing
     /// or stale data (e.g. `check_cross_validation`, #853) can check first.
-    fn has_eligible_oracle_data(env: &Env, data_type: &Symbol, key: &Symbol) -> bool {
+    fn has_eligible_oracle_data(env: &Env, data_type: &Symbol, key: &String) -> bool {
         let points: Vec<OracleDataPoint> = match env
             .storage()
             .persistent()
@@ -4116,7 +4118,7 @@ impl OracleVerifier {
     }
 
     /// Compute the weighted median of active, sufficiently fresh submissions.
-    fn get_median_value(env: &Env, data_type: &Symbol, key: &Symbol) -> i128 {
+    fn get_median_value(env: &Env, data_type: &Symbol, key: &String) -> i128 {
         let points: Vec<OracleDataPoint> = env
             .storage()
             .persistent()
@@ -4137,7 +4139,6 @@ impl OracleVerifier {
         // Collect values and weights on the stack (capped by MAX_DATA_POINTS)
         let mut values = [(0i128, 0u32); 100];
         let mut timestamps = [0u64; 100];
-        let mut total_weight: u32 = 0;
         let mut n = 0;
 
         let points_cap = points.len().min(MAX_DATA_POINTS);
@@ -4150,7 +4151,7 @@ impl OracleVerifier {
                     .persistent()
                     .get::<_, OracleEntry>(&oracle_key)
                 {
-                    if entry.active && !Self::oracle_offline(env, &data_type, &p.oracle) {
+                    if entry.active && !Self::oracle_offline(env, data_type, &p.oracle) {
                         if n >= 100 {
                             panic_with_error!(env, Error::TooManyOracles);
                         }
@@ -4159,14 +4160,13 @@ impl OracleVerifier {
                         values[n] = (p.value, effective_weight);
                         timestamps[n] = p.timestamp;
                         n += 1;
-                        total_weight += entry.weight;
                     }
                 }
             }
         }
 
         n = Self::filter_outliers(env, data_type, &mut values, &mut timestamps, n);
-        total_weight = values[0..n].iter().map(|&(_, wt)| wt).sum();
+        let total_weight: u32 = values[0..n].iter().map(|&(_, wt)| wt).sum();
 
         let min_oracle_count: u32 = env
             .storage()

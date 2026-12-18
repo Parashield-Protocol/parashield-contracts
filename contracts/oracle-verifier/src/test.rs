@@ -3,7 +3,7 @@
 use super::*;
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Ledger},
+    testutils::{Address as _, Events as _, Ledger},
     Env, Symbol,
 };
 
@@ -53,8 +53,8 @@ fn flight() -> soroban_sdk::Symbol {
     symbol_short!("flight")
 }
 
-fn kisumu_key() -> soroban_sdk::Symbol {
-    symbol_short!("kis2606") // "rainfall:kisumu:2026-06" compressed to 9 chars
+fn kisumu_key(env: &Env) -> String {
+    String::from_str(env, "kis2606") // "rainfall:kisumu:2026-06" compressed to 9 chars
 }
 
 // ── Initialization ────────────────────────────────────────────────────────────
@@ -135,7 +135,7 @@ fn test_update_oracle_weight_changes_aggregation() {
     client.submit_data(
         &oracle1,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &10i128,
         &100u32,
         &1748736000u64,
@@ -143,7 +143,7 @@ fn test_update_oracle_weight_changes_aggregation() {
     client.submit_data(
         &oracle2,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &20i128,
         &100u32,
         &1748736000u64,
@@ -151,14 +151,14 @@ fn test_update_oracle_weight_changes_aggregation() {
     client.submit_data(
         &oracle3,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30i128,
         &100u32,
         &1748736000u64,
     );
     assert_eq!(
         client
-            .get_aggregated(&weather(), &kisumu_key())
+            .get_aggregated(&weather(), &kisumu_key(&env))
             .median_value,
         10
     );
@@ -166,7 +166,7 @@ fn test_update_oracle_weight_changes_aggregation() {
     client.update_oracle_weight(&admin, &oracle1, &weather(), &10u32);
     assert_eq!(
         client
-            .get_aggregated(&weather(), &kisumu_key())
+            .get_aggregated(&weather(), &kisumu_key(&env))
             .median_value,
         20
     );
@@ -279,7 +279,7 @@ fn test_remove_oracle_deactivates() {
     client.submit_data(
         &oracle1,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &10_000_000i128,
         &90u32,
         &1748736000u64,
@@ -287,13 +287,13 @@ fn test_remove_oracle_deactivates() {
     client.submit_data(
         &oracle2,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &50_000_000i128,
         &90u32,
         &1748736000u64,
     );
 
-    let agg_before = client.get_aggregated(&weather(), &kisumu_key());
+    let agg_before = client.get_aggregated(&weather(), &kisumu_key(&env));
     assert_eq!(agg_before.oracle_count, 2);
     assert_eq!(agg_before.median_value, 30_000_000i128); // (10M + 50M) / 2
 
@@ -301,7 +301,7 @@ fn test_remove_oracle_deactivates() {
     client.remove_oracle(&admin, &oracle1, &weather());
 
     // Aggregation should now only include oracle2
-    let agg_after = client.get_aggregated(&weather(), &kisumu_key());
+    let agg_after = client.get_aggregated(&weather(), &kisumu_key(&env));
     assert_eq!(agg_after.oracle_count, 1);
     assert_eq!(agg_after.median_value, 50_000_000i128);
 }
@@ -317,7 +317,7 @@ fn test_submit_data_empty_key_fails() {
     client.submit_data(
         &oracle,
         &weather(),
-        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
         &50_000_000i128,
         &90u32,
         &1748736000u64,
@@ -351,22 +351,22 @@ fn test_remove_oracle_prevents_max_oracles_per_key_overcount() {
     let client = OracleVerifierClient::new(&env, &contract_id);
 
     let mut oracles = soroban_sdk::Vec::new(&env);
-    for _ in 0..MAX_ORACLES_PER_KEY {
+    for _ in 0..MAX_ORACLES_PER_DATA_TYPE {
         let o = Address::generate(&env);
         client.add_oracle(&admin, &o, &weather(), &50u32);
         oracles.push_back(o);
     }
-    assert_eq!(client.get_oracles(&weather()).len(), MAX_ORACLES_PER_KEY);
+    assert_eq!(client.get_oracles(&weather()).len(), MAX_ORACLES_PER_DATA_TYPE);
 
     // Removing an oracle must prune OracleList so len() reflects active registrations
     let to_remove = oracles.get(0).unwrap();
     client.remove_oracle(&admin, &to_remove, &weather());
-    assert_eq!(client.get_oracles(&weather()).len(), MAX_ORACLES_PER_KEY - 1);
+    assert_eq!(client.get_oracles(&weather()).len(), MAX_ORACLES_PER_DATA_TYPE - 1);
 
-    // A new oracle can now be added because len() is no longer at MAX_ORACLES_PER_KEY
+    // A new oracle can now be added because len() is no longer at MAX_ORACLES_PER_DATA_TYPE
     let replacement = Address::generate(&env);
     client.add_oracle(&admin, &replacement, &weather(), &50u32);
-    assert_eq!(client.get_oracles(&weather()).len(), MAX_ORACLES_PER_KEY);
+    assert_eq!(client.get_oracles(&weather()).len(), MAX_ORACLES_PER_DATA_TYPE);
 }
 
 // ── Issue #136: active_oracle_count vs oracle_count (submissions) ─────────────
@@ -387,7 +387,7 @@ fn test_active_oracle_count_reflects_registrations_not_submissions() {
     client.submit_data(
         &oracle1,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &10_000_000i128,
         &90u32,
         &1748736000u64,
@@ -395,13 +395,13 @@ fn test_active_oracle_count_reflects_registrations_not_submissions() {
     client.submit_data(
         &oracle2,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &50_000_000i128,
         &90u32,
         &1748736000u64,
     );
 
-    let agg = client.get_aggregated(&weather(), &kisumu_key());
+    let agg = client.get_aggregated(&weather(), &kisumu_key(&env));
     assert_eq!(
         agg.oracle_count, 2,
         "oracle_count is submissions for this key"
@@ -414,7 +414,7 @@ fn test_active_oracle_count_reflects_registrations_not_submissions() {
     // Deactivating a registered-but-not-submitted oracle drops active_oracle_count
     // without touching oracle_count (submissions for this key are unaffected).
     client.remove_oracle(&admin, &oracle3, &weather());
-    let agg_after = client.get_aggregated(&weather(), &kisumu_key());
+    let agg_after = client.get_aggregated(&weather(), &kisumu_key(&env));
     assert_eq!(agg_after.oracle_count, 2);
     assert_eq!(agg_after.active_oracle_count, 2);
 }
@@ -430,7 +430,7 @@ fn test_removed_oracle_cannot_submit() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &10_000_000i128,
         &90u32,
         &1748736000u64,
@@ -449,7 +449,7 @@ fn test_deregistered_oracle_cannot_submit() {
     
     // Attempt to submit from an oracle that was never registered
     // Must panic with OracleNotRegistered (#4)
-    client.submit_data(&oracle, &weather(), &kisumu_key(), &20_000_000i128, &90u32, &1748736000u64);
+    client.submit_data(&oracle, &weather(), &kisumu_key(&env), &20_000_000i128, &90u32, &1748736000u64);
 }
 
 #[test]
@@ -493,7 +493,7 @@ fn paused_data_type_rejects_submission() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &10_000_000i128,
         &90u32,
         &1748736000u64,
@@ -510,7 +510,7 @@ fn paused_data_type_rejects_trigger_verification() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &10_000_000i128,
         &90u32,
         &1748736000u64,
@@ -518,10 +518,10 @@ fn paused_data_type_rejects_trigger_verification() {
     client.pause_data_type(&admin, &weather());
     client.verify_trigger(
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &TriggerCondition {
             data_type: weather(),
-            key: kisumu_key(),
+            key: kisumu_key(&env),
             threshold: 20_000_000,
             comparison: TriggerComparison::LessThan,
             tolerance: 0,
@@ -549,12 +549,12 @@ fn test_authorized_oracle_can_submit() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &32_000_000i128,
         &95u32,
         &1748736000u64,
     );
-    let point = client.get_data(&weather(), &kisumu_key());
+    let point = client.get_data(&weather(), &kisumu_key(&env));
     assert_eq!(point.value, 32_000_000);
     assert_eq!(point.confidence, 95);
     assert_eq!(point.oracle, oracle);
@@ -569,7 +569,7 @@ fn test_unregistered_oracle_cannot_submit() {
     client.submit_data(
         &stranger,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &32_000_000i128,
         &95u32,
         &1748736000u64,
@@ -586,7 +586,7 @@ fn test_submit_data_zero_confidence() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &32_000_000i128,
         &0u32,
         &1748736000u64,
@@ -603,7 +603,7 @@ fn test_submit_data_over_100_confidence() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &32_000_000i128,
         &101u32,
         &1748736000u64,
@@ -618,7 +618,7 @@ fn test_duplicate_submission_overwrites() {
     let oracle = Address::generate(&env);
 
     let topic = soroban_sdk::Symbol::new(&env, "weather");
-    let source = soroban_sdk::Symbol::new(&env, "kis2606");
+    let source = String::from_str(&env, "kis2606");
     let timestamp: u64 = 1748822400;
 
     client.add_oracle(&admin, &oracle, &topic, &100u32);
@@ -659,7 +659,7 @@ fn test_aggregated_confidence_uses_weighted_average() {
     client.submit_data(
         &oracle1,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &95_000_000i128,
         &95u32,
         &1748736000u64,
@@ -667,13 +667,13 @@ fn test_aggregated_confidence_uses_weighted_average() {
     client.submit_data(
         &oracle2,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &10_000_000i128,
         &10u32,
         &1748822400u64,
     );
 
-    let agg = client.get_aggregated(&weather(), &kisumu_key());
+    let agg = client.get_aggregated(&weather(), &kisumu_key(&env));
     assert_eq!(agg.confidence, 52);
 }
 
@@ -689,19 +689,19 @@ fn test_verify_trigger_less_than_met() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &32_000_000i128,
         &95u32,
         &1748736000u64,
     );
     let condition = TriggerCondition {
         data_type: weather(),
-        key: kisumu_key(),
+        key: kisumu_key(&env),
         threshold: 50_000_000,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
     };
-    assert!(client.verify_trigger(&weather(), &kisumu_key(), &condition));
+    assert!(client.verify_trigger(&weather(), &kisumu_key(&env), &condition));
 }
 
 #[test]
@@ -714,19 +714,19 @@ fn test_verify_trigger_less_than_not_met() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &72_000_000i128,
         &95u32,
         &1748736000u64,
     );
     let condition = TriggerCondition {
         data_type: weather(),
-        key: kisumu_key(),
+        key: kisumu_key(&env),
         threshold: 50_000_000,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
     };
-    assert!(!client.verify_trigger(&weather(), &kisumu_key(), &condition));
+    assert!(!client.verify_trigger(&weather(), &kisumu_key(&env), &condition));
 }
 
 #[test]
@@ -735,7 +735,7 @@ fn test_verify_trigger_greater_than() {
     let client = OracleVerifierClient::new(&env, &contract_id);
     let oracle = Address::generate(&env);
     let wind = symbol_short!("wind");
-    let key = symbol_short!("sto2606");
+    let key = String::from_str(&env, "sto2606");
     client.add_oracle(&admin, &oracle, &wind, &80u32);
     // 150 km/h wind speed > 120 threshold → trigger MET
     client.submit_data(
@@ -774,7 +774,7 @@ fn test_verify_trigger_skips_low_confidence() {
     client.submit_data(
         &oracle1,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &10_000_000i128,
         &90u32,
         &1748736000u64,
@@ -783,7 +783,7 @@ fn test_verify_trigger_skips_low_confidence() {
     client.submit_data(
         &oracle2,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &90_000_000i128,
         &60u32,
         &1748736000u64,
@@ -792,19 +792,19 @@ fn test_verify_trigger_skips_low_confidence() {
     client.submit_data(
         &oracle3,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &15_000_000i128,
         &85u32,
         &1748736000u64,
     );
 
-    let agg = client.get_aggregated(&weather(), &kisumu_key());
+    let agg = client.get_aggregated(&weather(), &kisumu_key(&env));
     // Only two valid points left (10mm, 15mm) -> median = (10+15)/2 = 12.5mm
     assert_eq!(agg.median_value, 12_500_000i128);
 
     let condition = TriggerCondition {
         data_type: weather(),
-        key: kisumu_key(),
+        key: kisumu_key(&env),
         threshold: 50_000_000,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
@@ -813,12 +813,12 @@ fn test_verify_trigger_skips_low_confidence() {
     // Let's test GreaterThan with threshold 40mm. Median is 12.5 (without oracle2) so false.
     let condition2 = TriggerCondition {
         data_type: weather(),
-        key: kisumu_key(),
+        key: kisumu_key(&env),
         threshold: 40_000_000,
         comparison: TriggerComparison::GreaterThan,
         tolerance: 0i128,
     };
-    assert!(!client.verify_trigger(&weather(), &kisumu_key(), &condition2));
+    assert!(!client.verify_trigger(&weather(), &kisumu_key(&env), &condition2));
 }
 
 // ── Multi-oracle median ───────────────────────────────────────────────────────
@@ -837,7 +837,7 @@ fn test_multi_oracle_median() {
     client.submit_data(
         &oracle1,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30_000_000i128,
         &90u32,
         &1748736000u64,
@@ -845,7 +845,7 @@ fn test_multi_oracle_median() {
     client.submit_data(
         &oracle2,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &34_000_000i128,
         &90u32,
         &1748736000u64,
@@ -853,12 +853,12 @@ fn test_multi_oracle_median() {
     client.submit_data(
         &oracle3,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &38_000_000i128,
         &90u32,
         &1748736000u64,
     );
-    let agg = client.get_aggregated(&weather(), &kisumu_key());
+    let agg = client.get_aggregated(&weather(), &kisumu_key(&env));
     assert_eq!(agg.oracle_count, 3);
     assert_eq!(agg.median_value, 34_000_000);
 }
@@ -875,7 +875,7 @@ fn test_median_even_count() {
     client.submit_data(
         &oracle1,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30_000_000i128,
         &90u32,
         &1748736000u64,
@@ -883,12 +883,12 @@ fn test_median_even_count() {
     client.submit_data(
         &oracle2,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &40_000_000i128,
         &90u32,
         &1748736000u64,
     );
-    let agg = client.get_aggregated(&weather(), &kisumu_key());
+    let agg = client.get_aggregated(&weather(), &kisumu_key(&env));
     assert_eq!(agg.median_value, 35_000_000);
 }
 
@@ -905,20 +905,20 @@ fn verify_trigger_fresh_passes_with_current_data() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30_000_000i128,
         &95u32,
         &now,
     );
     let condition = TriggerCondition {
         data_type: weather(),
-        key: kisumu_key(),
+        key: kisumu_key(&env),
         threshold: 50_000_000i128,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
     };
     // data is fresh (age = 0s), max_age = 3600s
-    let result = client.verify_trigger_fresh(&weather(), &kisumu_key(), &condition, &3600u64);
+    let result = client.verify_trigger_fresh(&weather(), &kisumu_key(&env), &condition, &3600u64);
     assert!(result);
 }
 
@@ -935,7 +935,7 @@ fn verify_trigger_fresh_rejects_stale_data() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30_000_000i128,
         &95u32,
         &100u64,
@@ -943,13 +943,13 @@ fn verify_trigger_fresh_rejects_stale_data() {
     env.ledger().with_mut(|l| l.timestamp = 100 + 86_401);
     let condition = TriggerCondition {
         data_type: weather(),
-        key: kisumu_key(),
+        key: kisumu_key(&env),
         threshold: 50_000_000i128,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
     };
 
-    client.verify_trigger_fresh(&weather(), &kisumu_key(), &condition, &86_400u64);
+    client.verify_trigger_fresh(&weather(), &kisumu_key(&env), &condition, &86_400u64);
 }
 
 #[test]
@@ -961,14 +961,14 @@ fn batch_submit_data_stores_all_keys() {
     let oracle = Address::generate(&env);
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
 
-    let flight_key = symbol_short!("flightKQ");
-    let mut subs: Vec<(Symbol, i128, u32, u64)> = Vec::new(&env);
-    subs.push_back((kisumu_key(), 30_000_000i128, 90u32, 1_748_736_000u64));
+    let flight_key = String::from_str(&env, "flightKQ");
+    let mut subs: Vec<(String, i128, u32, u64)> = Vec::new(&env);
+    subs.push_back((kisumu_key(&env), 30_000_000i128, 90u32, 1_748_736_000u64));
     subs.push_back((flight_key.clone(), 120_000_000i128, 85u32, 1_748_736_000u64));
 
     client.batch_submit_data(&oracle, &weather(), &subs);
 
-    let dp1 = client.get_data(&weather(), &kisumu_key());
+    let dp1 = client.get_data(&weather(), &kisumu_key(&env));
     let dp2 = client.get_data(&weather(), &flight_key);
     assert_eq!(dp1.value, 30_000_000i128);
     assert_eq!(dp2.value, 120_000_000i128);
@@ -992,7 +992,7 @@ fn test_max_oracles_no_overflow() {
         client.submit_data(
             &oracle,
             &weather(),
-            &kisumu_key(),
+            &kisumu_key(&env),
             &big_value,
             &100u32,
             &1_748_736_000u64,
@@ -1002,7 +1002,7 @@ fn test_max_oracles_no_overflow() {
     assert_eq!(client.get_oracles(&weather()).len(), MAX_ORACLES);
 
     // Aggregation must not overflow; median of identical values is that value.
-    let agg = client.get_aggregated(&weather(), &kisumu_key());
+    let agg = client.get_aggregated(&weather(), &kisumu_key(&env));
     assert_eq!(agg.oracle_count, MAX_ORACLES);
     assert_eq!(agg.median_value, big_value);
 }
@@ -1050,7 +1050,7 @@ fn test_verify_trigger_rejects_stale_data() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30_000_000i128,
         &90u32,
         &t0,
@@ -1058,7 +1058,7 @@ fn test_verify_trigger_rejects_stale_data() {
 
     let condition = TriggerCondition {
         data_type: weather(),
-        key: kisumu_key(),
+        key: kisumu_key(&env),
         threshold: 50_000_000i128,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
@@ -1066,11 +1066,11 @@ fn test_verify_trigger_rejects_stale_data() {
 
     // T = t0 + 1 hour: should pass
     env.ledger().with_mut(|l| l.timestamp = t0 + 3600);
-    assert!(client.verify_trigger(&weather(), &kisumu_key(), &condition));
+    assert!(client.verify_trigger(&weather(), &kisumu_key(&env), &condition));
 
     // T = t0 + 8 days (T0 + 691,200): must panic with NoDataAvailable (#6)
     env.ledger().with_mut(|l| l.timestamp = t0 + 691_200);
-    client.verify_trigger(&weather(), &kisumu_key(), &condition);
+    client.verify_trigger(&weather(), &kisumu_key(&env), &condition);
 }
 
 #[test]
@@ -1089,7 +1089,7 @@ fn test_min_oracle_count_enforcement() {
     client.submit_data(
         &oracle1,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30_000_000i128,
         &90u32,
         &env.ledger().timestamp(),
@@ -1097,14 +1097,14 @@ fn test_min_oracle_count_enforcement() {
 
     let condition = TriggerCondition {
         data_type: weather(),
-        key: kisumu_key(),
+        key: kisumu_key(&env),
         threshold: 50_000_000i128,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
     };
 
     // Verify trigger should fail because 1 < 3
-    let res = client.try_verify_trigger(&weather(), &kisumu_key(), &condition);
+    let res = client.try_verify_trigger(&weather(), &kisumu_key(&env), &condition);
     assert!(res.is_err());
 }
 
@@ -1118,11 +1118,11 @@ fn test_stale_data_rejection() {
 
     let t0 = 1_000_000u64;
     env.ledger().with_mut(|l| l.timestamp = t0);
-    client.submit_data(&oracle, &weather(), &kisumu_key(), &30_000_000i128, &90u32, &t0);
+    client.submit_data(&oracle, &weather(), &kisumu_key(&env), &30_000_000i128, &90u32, &t0);
 
     let condition = TriggerCondition {
         data_type: weather(),
-        key: kisumu_key(),
+        key: kisumu_key(&env),
         threshold: 50_000_000i128,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
@@ -1133,7 +1133,7 @@ fn test_stale_data_rejection() {
     env.ledger().with_mut(|l| l.timestamp = t0 + 604_801);
 
     // This should panic with NoDataAvailable (#6)
-    client.verify_trigger(&weather(), &kisumu_key(), &condition);
+    client.verify_trigger(&weather(), &kisumu_key(&env), &condition);
 }
 
 // ── Issue #162: reject readings when fewer than min_oracle_count submit ──────────
@@ -1160,7 +1160,7 @@ fn test_reject_when_fewer_than_min_oracle_count_submit() {
     client.submit_data(
         &oracle1,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30_000_000i128,
         &90u32,
         &env.ledger().timestamp(),
@@ -1168,7 +1168,7 @@ fn test_reject_when_fewer_than_min_oracle_count_submit() {
     client.submit_data(
         &oracle2,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &35_000_000i128,
         &90u32,
         &env.ledger().timestamp(),
@@ -1176,28 +1176,28 @@ fn test_reject_when_fewer_than_min_oracle_count_submit() {
 
     let condition = TriggerCondition {
         data_type: weather(),
-        key: kisumu_key(),
+        key: kisumu_key(&env),
         threshold: 50_000_000i128,
         comparison: TriggerComparison::LessThan,
         tolerance: 0i128,
     };
 
     // Aggregation must reject because 2 < 3 (min_oracle_count)
-    let res = client.try_verify_trigger(&weather(), &kisumu_key(), &condition);
+    let res = client.try_verify_trigger(&weather(), &kisumu_key(&env), &condition);
     assert!(res.is_err());
 
     // Now the 3rd oracle submits — aggregation should succeed
     client.submit_data(
         &oracle3,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &40_000_000i128,
         &90u32,
         &env.ledger().timestamp(),
     );
 
     // With 3 submissions, the median should be 35mm (30, 35, 40) < 50mm → true
-    let result = client.verify_trigger(&weather(), &kisumu_key(), &condition);
+    let result = client.verify_trigger(&weather(), &kisumu_key(&env), &condition);
     assert!(result);
 }
 
@@ -1258,14 +1258,14 @@ fn test_submit_encrypted_data_stores_ciphertext() {
     client.submit_encrypted_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &ciphertext,
         &nonce,
         &95u32,
         &1748736000u64,
     );
 
-    let points = client.get_encrypted_data(&weather(), &kisumu_key());
+    let points = client.get_encrypted_data(&weather(), &kisumu_key(&env));
     assert_eq!(points.len(), 1);
     let p = points.get_unchecked(0);
     assert_eq!(p.ciphertext, ciphertext);
@@ -1273,7 +1273,7 @@ fn test_submit_encrypted_data_stores_ciphertext() {
     assert_eq!(p.oracle, oracle);
 
     // Encrypted submissions never leak into the plaintext aggregation path.
-    let err = client.try_get_data(&weather(), &kisumu_key());
+    let err = client.try_get_data(&weather(), &kisumu_key(&env));
     assert!(err.is_err());
 }
 
@@ -1289,7 +1289,7 @@ fn test_plaintext_submission_rejected_when_encryption_required() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &32_000_000i128,
         &95u32,
         &1748736000u64,
@@ -1309,13 +1309,13 @@ fn test_encrypted_submission_allowed_when_encryption_required() {
     client.submit_encrypted_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &ciphertext,
         &nonce,
         &95u32,
         &1748736000u64,
     );
-    assert_eq!(client.get_encrypted_data(&weather(), &kisumu_key()).len(), 1);
+    assert_eq!(client.get_encrypted_data(&weather(), &kisumu_key(&env)).len(), 1);
 }
 
 #[test]
@@ -1331,12 +1331,12 @@ fn test_disabling_encryption_requirement_restores_plaintext_path() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &32_000_000i128,
         &95u32,
         &1748736000u64,
     );
-    assert_eq!(client.get_data(&weather(), &kisumu_key()).value, 32_000_000);
+    assert_eq!(client.get_data(&weather(), &kisumu_key(&env)).value, 32_000_000);
 }
 
 
@@ -1352,14 +1352,14 @@ fn test_invalidate_data_removes_points() {
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
     
     // Submit data
-    client.submit_data(&oracle, &weather(), &kisumu_key(), &32_000_000i128, &95u32, &env.ledger().timestamp());
+    client.submit_data(&oracle, &weather(), &kisumu_key(&env), &32_000_000i128, &95u32, &env.ledger().timestamp());
     
     // Verify data exists
-    let data = client.get_data(&weather(), &kisumu_key());
+    let data = client.get_data(&weather(), &kisumu_key(&env));
     assert_eq!(data.value, 32_000_000i128);
     
     // Invalidate the data
-    client.invalidate_data(&admin, &weather(), &kisumu_key());
+    client.invalidate_data(&admin, &weather(), &kisumu_key(&env));
     
     // Verify it was removed by checking aggregated data returns error
     // (get_aggregated will panic if min oracle count not met and no data available)
@@ -1377,13 +1377,13 @@ fn test_get_data_after_invalidate_panics() {
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
     
     // Submit data
-    client.submit_data(&oracle, &weather(), &kisumu_key(), &32_000_000i128, &95u32, &env.ledger().timestamp());
+    client.submit_data(&oracle, &weather(), &kisumu_key(&env), &32_000_000i128, &95u32, &env.ledger().timestamp());
     
     // Invalidate the data
-    client.invalidate_data(&admin, &weather(), &kisumu_key());
+    client.invalidate_data(&admin, &weather(), &kisumu_key(&env));
     
     // Try to get the invalidated data - should panic with NoDataAvailable
-    client.get_data(&weather(), &kisumu_key());
+    client.get_data(&weather(), &kisumu_key(&env));
 }
 
 /// Non-admin cannot invalidate data.
@@ -1397,10 +1397,10 @@ fn test_invalidate_data_requires_admin() {
     let stranger = Address::generate(&env);
     
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
-    client.submit_data(&oracle, &weather(), &kisumu_key(), &32_000_000i128, &95u32, &env.ledger().timestamp());
+    client.submit_data(&oracle, &weather(), &kisumu_key(&env), &32_000_000i128, &95u32, &env.ledger().timestamp());
     
     // Non-admin tries to invalidate
-    client.invalidate_data(&stranger, &weather(), &kisumu_key());
+    client.invalidate_data(&stranger, &weather(), &kisumu_key(&env));
 }
 
 /// Invalidating non-existent data succeeds (idempotent).
@@ -1410,7 +1410,7 @@ fn test_invalidate_nonexistent_data_succeeds() {
     let client = OracleVerifierClient::new(&env, &contract_id);
     
     // Should not panic even though no data exists
-    client.invalidate_data(&admin, &weather(), &kisumu_key());
+    client.invalidate_data(&admin, &weather(), &kisumu_key(&env));
 }
 
 /// Invalidating data only affects that specific (data_type, key) pair.
@@ -1422,8 +1422,8 @@ fn test_invalidate_data_scoped_to_key() {
     let oracle = Address::generate(&env);
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
     
-    let key1 = symbol_short!("kis2606");
-    let key2 = symbol_short!("mom2606");
+    let key1 = String::from_str(&env, "kis2606");
+    let key2 = String::from_str(&env, "mom2606");
     
     // Submit data for two different keys
     client.submit_data(&oracle, &weather(), &key1, &32_000_000i128, &95u32, &env.ledger().timestamp());
@@ -1465,13 +1465,13 @@ fn test_geo_weight_aggregation_prioritizes_local_oracle() {
     client.add_oracle(&admin, &oracle2, &weather(), &50u32);
 
     let ts = env.ledger().timestamp();
-    client.submit_data(&oracle1, &weather(), &kisumu_key(), &10_000_000i128, &90u32, &ts);
-    client.submit_data(&oracle2, &weather(), &kisumu_key(), &30_000_000i128, &90u32, &ts);
+    client.submit_data(&oracle1, &weather(), &kisumu_key(&env), &10_000_000i128, &90u32, &ts);
+    client.submit_data(&oracle2, &weather(), &kisumu_key(&env), &30_000_000i128, &90u32, &ts);
 
     // Give oracle2 a 3x geographic weighting in AFR region
     client.set_oracle_geo_weight(&admin, &oracle2, &weather(), &region, &30_000u32);
 
-    let agg = client.get_aggregated_for_region(&weather(), &kisumu_key(), &3600u64, &region);
+    let agg = client.get_aggregated_for_region(&weather(), &kisumu_key(&env), &3600u64, &region);
     assert_eq!(agg.median_value, 30_000_000i128);
 }
 
@@ -1492,10 +1492,9 @@ fn test_non_admin_cannot_set_geo_weight() {
 
 /// A key is half of a persistent storage key, so every path that writes
 /// `(data_type, key)` must bound it before the write, not after (#565).
-/// The lower bound is the reachable one: Soroban caps `Symbol` at 32 bytes
-/// on construction, so an over-long key cannot reach the contract at all,
-/// while an empty key can — and it would collapse every reading for a
-/// data_type into one shared, unreadable bucket.
+/// The host does not bound a `String`, so both ends are reachable: an
+/// over-long key bloats storage, and an empty one would collapse every reading
+/// for a data_type into one shared, unreadable bucket.
 
 #[test]
 #[should_panic(expected = "Error(Contract, #31)")]
@@ -1508,7 +1507,7 @@ fn test_submit_data_rejects_empty_key() {
     client.submit_data(
         &oracle,
         &weather(),
-        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
         &32_000_000i128,
         &95u32,
         &env.ledger().timestamp(),
@@ -1519,7 +1518,7 @@ fn test_submit_data_rejects_empty_key() {
 fn plaintext_readings_are_pruned_to_the_retention_limit() {
     let (env, admin, contract_id) = setup();
     let client = OracleVerifierClient::new(&env, &contract_id);
-    let key = kisumu_key();
+    let key = kisumu_key(&env);
     let timestamp = env.ledger().timestamp();
 
     for index in 0..=MAX_DATA_POINTS {
@@ -1553,29 +1552,9 @@ fn test_batch_submit_data_rejects_empty_key() {
     let ts = env.ledger().timestamp();
     let submissions = soroban_sdk::vec![
         &env,
-        (Symbol::new(&env, ""), 32_000_000i128, 95u32, ts),
+        (String::from_str(&env, ""), 32_000_000i128, 95u32, ts),
     ];
     client.batch_submit_data(&oracle, &weather(), &submissions);
-}
-
-#[test]
-#[should_panic(expected = "Error(Contract, #31)")]
-fn test_submit_data_batch_rejects_empty_key() {
-    let (env, admin, contract_id) = setup();
-    let client = OracleVerifierClient::new(&env, &contract_id);
-    let oracle = Address::generate(&env);
-    client.add_oracle(&admin, &oracle, &weather(), &90u32);
-
-    let submissions = soroban_sdk::vec![
-        &env,
-        OracleDataSubmission {
-            key: Symbol::new(&env, ""),
-            value: 32_000_000i128,
-            confidence: 95u32,
-            timestamp: env.ledger().timestamp(),
-        },
-    ];
-    client.submit_data_batch(&oracle, &weather(), &submissions);
 }
 
 #[test]
@@ -1589,7 +1568,7 @@ fn test_submit_encrypted_data_rejects_empty_key() {
     client.submit_encrypted_data(
         &oracle,
         &weather(),
-        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
         &soroban_sdk::Bytes::from_slice(&env, b"ciphertext-blob"),
         &soroban_sdk::BytesN::from_array(&env, &[3u8; 12]),
         &95u32,
@@ -1597,8 +1576,7 @@ fn test_submit_encrypted_data_rejects_empty_key() {
     );
 }
 
-/// The bound must not reject a key a real feed would use: a 32-byte key —
-/// the widest the host can carry — is still accepted and readable back.
+/// A key of exactly `MAX_KEY_LEN` bytes is accepted and readable back.
 #[test]
 fn test_submit_data_accepts_max_length_key() {
     let (env, admin, contract_id) = setup();
@@ -1606,9 +1584,8 @@ fn test_submit_data_accepts_max_length_key() {
     let oracle = Address::generate(&env);
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
 
-    // 32 bytes: the widest key the host can carry.
-    let long_key = Symbol::new(&env, "flight_KQ100_2026_06_15_delay_mi");
-    assert_eq!(long_key.to_symbol_val().to_xdr(&env).len(), 40);
+    let long_key = String::from_bytes(&env, &[b'k'; MAX_KEY_LEN as usize]);
+    assert_eq!(long_key.len(), MAX_KEY_LEN);
 
     client.submit_data(
         &oracle,
@@ -1621,6 +1598,94 @@ fn test_submit_data_accepts_max_length_key() {
     assert_eq!(client.get_data(&weather(), &long_key).value, 32_000_000i128);
 }
 
+/// One byte past `MAX_KEY_LEN` is rejected (#992).
+#[test]
+fn test_submit_data_rejects_over_long_key() {
+    let (env, admin, contract_id) = setup();
+    let client = OracleVerifierClient::new(&env, &contract_id);
+    let oracle = Address::generate(&env);
+    client.add_oracle(&admin, &oracle, &weather(), &90u32);
+
+    let key = String::from_bytes(&env, &[b'k'; MAX_KEY_LEN as usize + 1]);
+    assert_eq!(
+        client.try_submit_data(
+            &oracle,
+            &weather(),
+            &key,
+            &32_000_000i128,
+            &95u32,
+            &env.ledger().timestamp(),
+        ),
+        Err(Ok(Error::InvalidSymbolLength.into()))
+    );
+}
+
+/// Keys in the format the backend really sends survive a round trip. None of
+/// these can be represented as a `Symbol` (#992).
+#[test]
+fn test_submit_data_accepts_structured_string_keys() {
+    let (env, admin, contract_id) = setup();
+    let client = OracleVerifierClient::new(&env, &contract_id);
+    let oracle = Address::generate(&env);
+    client.add_oracle(&admin, &oracle, &weather(), &90u32);
+
+    for (raw, value) in [
+        ("rainfall:-0.0917,34.7680:2026-06", 32_000_000i128),
+        ("temperature:-90.000000,-180.000000:2026-12", 25_000_000i128),
+        ("flight:KQ100:2026-06-15", 12_000_000i128),
+    ] {
+        let key = String::from_str(&env, raw);
+        client.submit_data(
+            &oracle,
+            &weather(),
+            &key,
+            &value,
+            &95u32,
+            &env.ledger().timestamp(),
+        );
+        assert_eq!(client.get_data(&weather(), &key).value, value);
+    }
+}
+
+/// Guards against reintroducing `Symbol` encoding (#992). The typed client
+/// cannot express a `Symbol` key, so call the contract with raw values the way
+/// an off-chain integrator would.
+#[test]
+fn test_submit_data_rejects_symbol_encoded_key() {
+    use soroban_sdk::{vec, IntoVal, InvokeError, Val};
+
+    let (env, admin, contract_id) = setup();
+    let client = OracleVerifierClient::new(&env, &contract_id);
+    let oracle = Address::generate(&env);
+    client.add_oracle(&admin, &oracle, &weather(), &90u32);
+
+    let submit = |key: Val| {
+        env.try_invoke_contract::<(), InvokeError>(
+            &contract_id,
+            &Symbol::new(&env, "submit_data"),
+            vec![
+                &env,
+                oracle.into_val(&env),
+                weather().into_val(&env),
+                key,
+                32_000_000i128.into_val(&env),
+                95u32.into_val(&env),
+                env.ledger().timestamp().into_val(&env),
+            ],
+        )
+    };
+
+    let symbol_key: Val = Symbol::new(&env, "kis2606").into_val(&env);
+    assert!(submit(symbol_key).is_err(), "Symbol key must be rejected");
+    assert!(client.get_data_points(&weather(), &kisumu_key(&env)).is_empty());
+
+    // The same call with the same text as a String succeeds, so the failure
+    // above is caused by the encoding alone.
+    let string_key: Val = kisumu_key(&env).into_val(&env);
+    assert!(submit(string_key).is_ok(), "String key must be accepted");
+    assert_eq!(client.get_data(&weather(), &kisumu_key(&env)).value, 32_000_000);
+}
+
 /// A single-character key is the lower boundary and must keep working.
 #[test]
 fn test_submit_data_accepts_single_char_key() {
@@ -1629,7 +1694,7 @@ fn test_submit_data_accepts_single_char_key() {
     let oracle = Address::generate(&env);
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
 
-    let short_key = Symbol::new(&env, "k");
+    let short_key = String::from_str(&env, "k");
     client.submit_data(
         &oracle,
         &weather(),
@@ -1656,14 +1721,14 @@ fn check_staleness_fresh_data_returns_not_stale_and_emits_no_events() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30_000_000i128,
         &95u32,
         &now,
     );
 
     let events_before = env.events().all().len();
-    let report = client.check_staleness(&weather(), &kisumu_key());
+    let report = client.check_staleness(&weather(), &kisumu_key(&env));
     let events_after = env.events().all().len();
 
     assert!(!report.is_stale);
@@ -1685,7 +1750,7 @@ fn check_staleness_stale_data_returns_stale_and_emits_no_events() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30_000_000i128,
         &95u32,
         &data_time,
@@ -1696,7 +1761,7 @@ fn check_staleness_stale_data_returns_stale_and_emits_no_events() {
     env.ledger().set_timestamp(data_time + 604_800 + 100);
 
     let events_before = env.events().all().len();
-    let report = client.check_staleness(&weather(), &kisumu_key());
+    let report = client.check_staleness(&weather(), &kisumu_key(&env));
     let events_after = env.events().all().len();
 
     assert!(report.is_stale);
@@ -1718,7 +1783,7 @@ fn check_staleness_boundary_at_exactly_max_age_threshold() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &30_000_000i128,
         &95u32,
         &data_time,
@@ -1730,7 +1795,7 @@ fn check_staleness_boundary_at_exactly_max_age_threshold() {
     env.ledger().set_timestamp(data_time + 604_800);
 
     let events_before = env.events().all().len();
-    let report = client.check_staleness(&weather(), &kisumu_key());
+    let report = client.check_staleness(&weather(), &kisumu_key(&env));
     let events_after = env.events().all().len();
 
     assert!(!report.is_stale);
@@ -1740,7 +1805,7 @@ fn check_staleness_boundary_at_exactly_max_age_threshold() {
     // Exactly 1 second past threshold: age > max_age -> stale.
     env.ledger().set_timestamp(data_time + 604_800 + 1);
     let events_before_2 = env.events().all().len();
-    let report_stale = client.check_staleness(&weather(), &kisumu_key());
+    let report_stale = client.check_staleness(&weather(), &kisumu_key(&env));
     let events_after_2 = env.events().all().len();
 
     assert!(report_stale.is_stale);
@@ -1826,7 +1891,7 @@ fn test_remove_oracle_deletes_entry_from_storage() {
     client.submit_data(
         &oracle,
         &weather(),
-        &kisumu_key(),
+        &kisumu_key(&env),
         &10_000_000i128,
         &90u32,
         &1748736000u64,
@@ -1890,15 +1955,15 @@ fn test_batch_submit_data_matches_submit_data_invalid_inputs() {
     env.ledger().set_timestamp(1_000);
     let now = env.ledger().timestamp();
 
-    let cases: [(&Address, Symbol, i128, u32, u64, Error); 8] = [
-        (&oracle, kisumu_key(), 10_000_000, 95, 0, Error::InvalidTimestamp),
-        (&oracle, kisumu_key(), 10_000_000, 95, now + 61, Error::InvalidTimestamp),
-        (&oracle, kisumu_key(), 10_000_000, 0, now, Error::InvalidConfidence),
-        (&oracle, kisumu_key(), 10_000_000, 101, now, Error::InvalidConfidence),
-        (&oracle, kisumu_key(), i128::MIN, 95, now, Error::InvalidInput),
-        (&oracle, kisumu_key(), 100_000_000_000, 95, now, Error::InvalidInput),
-        (&oracle, Symbol::new(&env, ""), 10_000_000, 95, now, Error::InvalidSymbolLength),
-        (&unregistered, kisumu_key(), 10_000_000, 95, now, Error::OracleNotRegistered),
+    let cases: [(&Address, String, i128, u32, u64, Error); 8] = [
+        (&oracle, kisumu_key(&env), 10_000_000, 95, 0, Error::InvalidTimestamp),
+        (&oracle, kisumu_key(&env), 10_000_000, 95, now + 61, Error::InvalidTimestamp),
+        (&oracle, kisumu_key(&env), 10_000_000, 0, now, Error::InvalidConfidence),
+        (&oracle, kisumu_key(&env), 10_000_000, 101, now, Error::InvalidConfidence),
+        (&oracle, kisumu_key(&env), i128::MIN, 95, now, Error::InvalidInput),
+        (&oracle, kisumu_key(&env), 100_000_000_000, 95, now, Error::InvalidInput),
+        (&oracle, String::from_str(&env, ""), 10_000_000, 95, now, Error::InvalidSymbolLength),
+        (&unregistered, kisumu_key(&env), 10_000_000, 95, now, Error::OracleNotRegistered),
     ];
 
     for (submitter, key, val, conf, ts, expected_err) in cases {
@@ -1906,8 +1971,8 @@ fn test_batch_submit_data_matches_submit_data_invalid_inputs() {
         let batch = soroban_sdk::vec![&env, (key, val, conf, ts)];
         let batch_res = client.try_batch_submit_data(submitter, &weather(), &batch);
 
-        assert_eq!(single_res, Err(Ok(expected_err)));
-        assert_eq!(batch_res, Err(Ok(expected_err)));
+        assert_eq!(single_res, Err(Ok(expected_err.into())));
+        assert_eq!(batch_res, Err(Ok(expected_err.into())));
     }
 }
 
@@ -1919,8 +1984,8 @@ fn test_batch_submit_data_atomicity_on_later_invalid_element() {
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
 
     let now = env.ledger().timestamp();
-    let key1 = kisumu_key();
-    let key2 = symbol_short!("nbo002");
+    let key1 = kisumu_key(&env);
+    let key2 = String::from_str(&env, "nbo002");
 
     // First item is valid, second item has invalid confidence -> whole batch reverts.
     let bad_batch = soroban_sdk::vec![
@@ -1929,7 +1994,7 @@ fn test_batch_submit_data_atomicity_on_later_invalid_element() {
         (key2.clone(), 30_000_000i128, 0u32, now),
     ];
     let res = client.try_batch_submit_data(&oracle, &weather(), &bad_batch);
-    assert_eq!(res, Err(Ok(Error::InvalidConfidence)));
+    assert_eq!(res, Err(Ok(Error::InvalidConfidence.into())));
 
     // Neither key should be stored.
     assert!(client.get_data_points(&weather(), &key1).is_empty());
@@ -1942,7 +2007,7 @@ fn test_batch_submit_data_atomicity_on_later_invalid_element() {
         (key1.clone(), 26_000_000i128, 95u32, now + 1),
     ];
     let dup_res = client.try_batch_submit_data(&oracle, &weather(), &dup_batch);
-    assert_eq!(dup_res, Err(Ok(Error::RateLimited)));
+    assert_eq!(dup_res, Err(Ok(Error::RateLimited.into())));
     assert!(client.get_data_points(&weather(), &key1).is_empty());
 }
 
@@ -1957,26 +2022,26 @@ fn test_batch_submit_data_enforces_cross_validation_and_ordering() {
     client.set_min_submit_interval(&admin, &0u64);
 
     let now = env.ledger().timestamp();
-    let k = kisumu_key();
+    let k = kisumu_key(&env);
     client.submit_data(&oracle, &temp, &k, &100_000_000i128, &95u32, &now);
 
     let desc = soroban_sdk::Bytes::from_slice(&env, b"weather-temp-sync");
-    client.add_cross_validation_rule(&admin, &weather(), &temp, &10_000_000i128, &desc);
+    client.set_cross_validation_rule(&admin, &weather(), &temp, &10_000_000i128, &desc);
 
     // Batch submission violating cross-validation must fail identically to submit_data.
     let batch = soroban_sdk::vec![&env, (k.clone(), 200_000_000i128, 95u32, now)];
     let res = client.try_batch_submit_data(&oracle, &weather(), &batch);
-    assert_eq!(res, Err(Ok(Error::CrossValidationFailed)));
+    assert_eq!(res, Err(Ok(Error::CrossValidationFailed.into())));
 
     // Out-of-order timestamps for the same key within a single batch must fail with StaleReadingTimestamp.
-    let k2 = symbol_short!("eld003");
+    let k2 = String::from_str(&env, "eld003");
     let unordered_batch = soroban_sdk::vec![
         &env,
         (k2.clone(), 20_000_000i128, 95u32, now),
         (k2.clone(), 21_000_000i128, 95u32, now - 10),
     ];
     let ord_res = client.try_batch_submit_data(&oracle, &weather(), &unordered_batch);
-    assert_eq!(ord_res, Err(Ok(Error::StaleReadingTimestamp)));
+    assert_eq!(ord_res, Err(Ok(Error::StaleReadingTimestamp.into())));
 }
 
 #[test]
@@ -1986,6 +2051,6 @@ fn test_batch_submit_data_empty_batch_is_noop() {
     let oracle = Address::generate(&env);
     client.add_oracle(&admin, &oracle, &weather(), &90u32);
 
-    let empty: soroban_sdk::Vec<(Symbol, i128, u32, u64)> = soroban_sdk::Vec::new(&env);
+    let empty: soroban_sdk::Vec<(String, i128, u32, u64)> = soroban_sdk::Vec::new(&env);
     client.batch_submit_data(&oracle, &weather(), &empty);
 }

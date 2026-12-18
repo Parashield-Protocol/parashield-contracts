@@ -16,8 +16,8 @@ fn weather() -> Symbol {
     symbol_short!("weather")
 }
 
-fn key() -> Symbol {
-    symbol_short!("kis2606")
+fn key(env: &Env) -> String {
+    String::from_str(env, "kis2606")
 }
 
 fn setup() -> (Env, Address, OracleVerifierClient<'static>) {
@@ -47,7 +47,7 @@ fn submit(env: &Env, client: &OracleVerifierClient, oracle: &Address, value: i12
     client.submit_data(
         oracle,
         &weather(),
-        &key(),
+        &key(env),
         &value,
         &90u32,
         &env.ledger().timestamp(),
@@ -129,10 +129,10 @@ fn offline_oracle_is_ignored_by_aggregation() {
     submit(&env, &client, &live, 50_000_000);
 
     // Detection off: both oracles count.
-    assert_eq!(client.get_aggregated(&weather(), &key()).oracle_count, 2);
+    assert_eq!(client.get_aggregated(&weather(), &key(&env)).oracle_count, 2);
 
     client.set_oracle_inactivity_limit(&admin, &LIMIT);
-    let agg = client.get_aggregated(&weather(), &key());
+    let agg = client.get_aggregated(&weather(), &key(&env));
     assert_eq!(agg.oracle_count, 1);
     assert_eq!(agg.median_value, 50_000_000);
 }
@@ -149,12 +149,12 @@ fn offline_oracle_cannot_swing_a_trigger() {
 
     let cond = TriggerCondition {
         data_type: weather(),
-        key: key(),
+        key: key(&env),
         threshold: 50_000_000,
         comparison: TriggerComparison::GreaterThan,
         tolerance: 0,
     };
-    assert!(client.verify_trigger(&weather(), &key(), &cond));
+    assert!(client.verify_trigger(&weather(), &key(&env), &cond));
 }
 
 #[test]
@@ -226,12 +226,12 @@ fn paused_data_type_rejects_aggregation_views_used_by_claims() {
     client.pause_data_type(&admin, &weather());
     let cond = TriggerCondition {
         data_type: weather(),
-        key: key(),
+        key: key(&env),
         threshold: 1,
         comparison: TriggerComparison::GreaterThan,
         tolerance: 0,
     };
-    client.verify_trigger_fresh(&weather(), &key(), &cond, &1_000_000u64);
+    client.verify_trigger_fresh(&weather(), &key(&env), &cond, &1_000_000u64);
 }
 
 // ── Heartbeat / missed-slot penalty (#1000) ──────────────────────────────────
@@ -265,7 +265,7 @@ fn missed_heartbeat_penalizes_withholding_and_prevents_gaming() {
     assert_eq!(slashed, 25_0000000i128);
     assert_eq!(rep_lost, 100);
     assert_eq!(client.get_oracle_stake(&weather(), &oracle), 175_0000000i128);
-    assert_eq!(client.get_reputation(&weather(), &oracle).score, 400);
+    assert_eq!(client.get_reputation(&oracle, &weather()).score, 400);
 
     // Cannot double-charge within the same missed-slot window.
     assert_eq!(client.penalize_missed_heartbeat(&weather(), &oracle), (0, 0));

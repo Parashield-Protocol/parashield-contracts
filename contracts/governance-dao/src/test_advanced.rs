@@ -739,7 +739,7 @@ fn time_weighting_ramps_across_start_middle_end_and_past_ramp_period() {
     // ramp_period == 0 when enabled is rejected with InvalidTimeWeight (#45).
     assert_eq!(
         dao.try_set_time_weight(&admin, &true, &0u64, &2_000u32),
-        Err(Ok(Error::InvalidTimeWeight))
+        Err(Ok(Error::InvalidTimeWeight.into()))
     );
 
     // Enable: ramp_period = 1_000s, min_bps = 2_000 (20%).
@@ -826,7 +826,7 @@ fn delegation_live_balances_lifecycle_and_no_double_counting() {
     // Self-delegation rejected with SelfDelegation (#26).
     assert_eq!(
         dao.try_delegate(&delegator, &delegator),
-        Err(Ok(Error::SelfDelegation))
+        Err(Ok(Error::SelfDelegation.into()))
     );
 
     // Delegate to delegate1.
@@ -839,7 +839,7 @@ fn delegation_live_balances_lifecycle_and_no_double_counting() {
     // Delegating again to the same delegate fails with AlreadyDelegated (#28).
     assert_eq!(
         dao.try_delegate(&delegator, &delegate1),
-        Err(Ok(Error::AlreadyDelegated))
+        Err(Ok(Error::AlreadyDelegated.into()))
     );
 
     // Live balance updates: mint +50k to delegator and +25k to delegate1.
@@ -879,7 +879,7 @@ fn delegation_live_balances_lifecycle_and_no_double_counting() {
     // Delegator cannot vote directly while delegated -> WeightAlreadyCounted (#29).
     assert_eq!(
         dao.try_vote(&delegator, &pid, &VoteChoice::For),
-        Err(Ok(Error::WeightAlreadyCounted))
+        Err(Ok(Error::WeightAlreadyCounted.into()))
     );
 
     // Delegate2 votes: own 50k + live delegated 150k = 200k.
@@ -893,13 +893,13 @@ fn delegation_live_balances_lifecycle_and_no_double_counting() {
     assert_eq!(dao.get_delegate_info(&delegate2).delegated_weight, 0);
     assert_eq!(
         dao.try_vote(&delegator, &pid, &VoteChoice::For),
-        Err(Ok(Error::WeightAlreadyCounted))
+        Err(Ok(Error::WeightAlreadyCounted.into()))
     );
 
     // Revoking again with no active delegation fails with NoDelegation (#27).
     assert_eq!(
         dao.try_revoke_delegation(&delegator),
-        Err(Ok(Error::NoDelegation))
+        Err(Ok(Error::NoDelegation.into()))
     );
 
     // On a new proposal, the undelegated holder can vote directly again.
@@ -953,11 +953,11 @@ fn veto_proposal_blocks_execution_and_rejects_duplicate_or_post_exec() {
     // Second veto on the same proposal fails with ProposalVetoed (#43).
     assert_eq!(
         dao.try_veto_proposal(&guardian, &pid1, &Symbol::new(&env, "again")),
-        Err(Ok(Error::ProposalVetoed))
+        Err(Ok(Error::ProposalVetoed.into()))
     );
 
     // Execution of the passed, timelock-ready, vetoed proposal is blocked (#43).
-    assert_eq!(dao.try_execute(&pid1), Err(Ok(Error::ProposalVetoed)));
+    assert_eq!(dao.try_execute(&pid1), Err(Ok(Error::ProposalVetoed.into())));
 
     // Withdraw voter's locked tokens so they can vote on Proposal 2.
     dao.withdraw_tokens(&voter, &pid1);
@@ -980,7 +980,7 @@ fn veto_proposal_blocks_execution_and_rejects_duplicate_or_post_exec() {
 
     assert_eq!(
         dao.try_veto_proposal(&guardian, &pid2, &Symbol::new(&env, "late")),
-        Err(Ok(Error::AlreadyExecuted))
+        Err(Ok(Error::AlreadyExecuted.into()))
     );
 }
 
@@ -1024,7 +1024,7 @@ fn veto_proposal_unauthorized_caller_rejected_without_blanket_auth() {
     }]);
 
     let res = dao.try_veto_proposal(&outsider, &pid, &reason);
-    assert_eq!(res, Err(Ok(Error::NotGuardian)));
+    assert_eq!(res, Err(Ok(Error::NotGuardian.into())));
     assert!(!dao.get_proposal(&pid).is_vetoed);
 }
 
@@ -1088,7 +1088,7 @@ fn impact_multipliers_upgrade_threshold_boundaries() {
             &wasm1,
             &impact,
         ),
-        Err(Ok(Error::InsufficientWeight))
+        Err(Ok(Error::InsufficientWeight.into()))
     );
     let std_pid = dao.create_proposal(
         &p_below,
@@ -1139,7 +1139,7 @@ impl ReentrantTarget {
         // must fail with AlreadyExecuted because CEI persists Executed first.
         let dao = GovernanceDaoClient::new(&env, &dao_addr);
         let reenter = dao.try_execute(&proposal_id);
-        assert_eq!(reenter, Err(Ok(Error::AlreadyExecuted)));
+        assert_eq!(reenter, Err(Ok(Error::AlreadyExecuted.into())));
 
         10_000
     }
@@ -1182,8 +1182,8 @@ fn execute_sets_executed_before_external_call_and_blocks_reentrancy() {
     assert_eq!(ReentrantTargetClient::new(&env, &reentrant_id).call_count(), 1);
 
     // Subsequent execute / execute_proposal calls must fail with AlreadyExecuted.
-    assert_eq!(dao.try_execute(&pid), Err(Ok(Error::AlreadyExecuted)));
-    assert_eq!(dao.try_execute_proposal(&pid), Err(Ok(Error::AlreadyExecuted)));
+    assert_eq!(dao.try_execute(&pid), Err(Ok(Error::AlreadyExecuted.into())));
+    assert_eq!(dao.try_execute_proposal(&pid), Err(Ok(Error::AlreadyExecuted.into())));
 }
 
 #[test]
@@ -1232,7 +1232,7 @@ fn vote_uses_snapshot_balance_at_proposal_start_not_flash_balance() {
     // late_voter only checkpointed after proposal start -> ZeroVoteWeight.
     assert_eq!(
         dao.try_vote(&late_voter, &pid, &VoteChoice::For),
-        Err(Ok(Error::ZeroVoteWeight))
+        Err(Ok(Error::ZeroVoteWeight.into()))
     );
 
     // In strict snapshot mode, un-checkpointed accounts cannot vote with live balance either.
@@ -1241,6 +1241,6 @@ fn vote_uses_snapshot_balance_at_proposal_start_not_flash_balance() {
     dao.set_snapshot_required(&admin, &true);
     assert_eq!(
         dao.try_vote(&uncheckpointed, &pid, &VoteChoice::For),
-        Err(Ok(Error::ZeroVoteWeight))
+        Err(Ok(Error::ZeroVoteWeight.into()))
     );
 }

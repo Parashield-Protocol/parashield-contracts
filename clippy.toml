@@ -6,3 +6,7 @@ allow-unwrap-in-tests = true
 
 # Cognitive complexity threshold — Soroban contracts have complex state machines.
 cognitive-complexity-threshold = 30
+
+# Contract entry points take one parameter per ABI argument (plus `env`), and
+# the generated clients mirror them, so the default limit of 7 is too low.
+too-many-arguments-threshold = 10

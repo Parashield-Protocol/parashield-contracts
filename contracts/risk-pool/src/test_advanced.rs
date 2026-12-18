@@ -175,6 +175,7 @@ fn accept_admin_rejected_when_no_transfer_pending() {
 }
 
 #[test]
+#[allow(clippy::assertions_on_constants)]
 fn admin_transfer_timelock_at_least_withdrawal_timelock_regression() {
     // Regression test for issue #827
     assert!(

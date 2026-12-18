@@ -57,12 +57,12 @@ fn data_type() -> Symbol {
     symbol_short!("weather")
 }
 
-fn key() -> Symbol {
-    symbol_short!("kis2606")
+fn key(env: &Env) -> String {
+    String::from_str(env, "kis2606")
 }
 
-fn other_key() -> Symbol {
-    symbol_short!("kis2607")
+fn other_key(env: &Env) -> String {
+    String::from_str(env, "kis2607")
 }
 
 fn ciphertext(env: &Env) -> Bytes {
@@ -100,13 +100,13 @@ fn submit_data_accepts_both_ends_of_the_range() {
         client.submit_data(
             &oracle,
             &data_type(),
-            &key(),
+            &key(&env),
             &32_000_000i128,
             &confidence,
             &OBSERVED_AT,
         );
         assert_eq!(
-            client.get_data(&data_type(), &key()).confidence,
+            client.get_data(&data_type(), &key(&env)).confidence,
             confidence,
             "confidence {} must be accepted verbatim",
             confidence
@@ -123,7 +123,7 @@ fn submit_data_rejects_every_out_of_range_score() {
             contract_error(client.try_submit_data(
                 &oracle,
                 &data_type(),
-                &key(),
+                &key(&env),
                 &32_000_000i128,
                 &confidence,
                 &OBSERVED_AT,
@@ -144,7 +144,7 @@ fn rejected_submit_data_leaves_no_reading_behind() {
         .try_submit_data(
             &oracle,
             &data_type(),
-            &key(),
+            &key(&env),
             &32_000_000i128,
             &500,
             &OBSERVED_AT
@@ -152,7 +152,7 @@ fn rejected_submit_data_leaves_no_reading_behind() {
         .is_err());
 
     assert!(
-        client.try_get_data(&data_type(), &key()).is_err(),
+        client.try_get_data(&data_type(), &key(&env)).is_err(),
         "an out-of-range submission must not have been persisted"
     );
 }
@@ -167,13 +167,13 @@ fn submit_encrypted_data_accepts_both_ends_of_the_range() {
         client.submit_encrypted_data(
             &oracle,
             &data_type(),
-            &key(),
+            &key(&env),
             &ciphertext(&env),
             &nonce(&env),
             &confidence,
             &OBSERVED_AT,
         );
-        let points = client.get_encrypted_data(&data_type(), &key());
+        let points = client.get_encrypted_data(&data_type(), &key(&env));
         assert_eq!(points.len(), 1);
         assert_eq!(points.get_unchecked(0).confidence, confidence);
     }
@@ -188,7 +188,7 @@ fn submit_encrypted_data_rejects_every_out_of_range_score() {
             contract_error(client.try_submit_encrypted_data(
                 &oracle,
                 &data_type(),
-                &key(),
+                &key(&env),
                 &ciphertext(&env),
                 &nonce(&env),
                 &confidence,
@@ -208,10 +208,10 @@ fn batch_submit_data_accepts_both_ends_of_the_range() {
     for confidence in IN_RANGE_BOUNDARIES {
         let (env, _admin, contract_id, oracle) = setup();
         let client = OracleVerifierClient::new(&env, &contract_id);
-        let mut subs: Vec<(Symbol, i128, u32, u64)> = Vec::new(&env);
-        subs.push_back((key(), 30_000_000i128, confidence, OBSERVED_AT));
+        let mut subs: Vec<(String, i128, u32, u64)> = Vec::new(&env);
+        subs.push_back((key(&env), 30_000_000i128, confidence, OBSERVED_AT));
         client.batch_submit_data(&oracle, &data_type(), &subs);
-        assert_eq!(client.get_data(&data_type(), &key()).confidence, confidence);
+        assert_eq!(client.get_data(&data_type(), &key(&env)).confidence, confidence);
     }
 }
 
@@ -220,8 +220,8 @@ fn batch_submit_data_rejects_every_out_of_range_score() {
     for confidence in OUT_OF_RANGE {
         let (env, _admin, contract_id, oracle) = setup();
         let client = OracleVerifierClient::new(&env, &contract_id);
-        let mut subs: Vec<(Symbol, i128, u32, u64)> = Vec::new(&env);
-        subs.push_back((key(), 30_000_000i128, confidence, OBSERVED_AT));
+        let mut subs: Vec<(String, i128, u32, u64)> = Vec::new(&env);
+        subs.push_back((key(&env), 30_000_000i128, confidence, OBSERVED_AT));
         assert_eq!(
             contract_error(client.try_batch_submit_data(&oracle, &data_type(), &subs)),
             Some(invalid_confidence()),
@@ -239,86 +239,18 @@ fn batch_submit_data_rejects_the_whole_call_on_one_bad_reading() {
     let (env, _admin, contract_id, oracle) = setup();
     let client = OracleVerifierClient::new(&env, &contract_id);
 
-    let mut subs: Vec<(Symbol, i128, u32, u64)> = Vec::new(&env);
-    subs.push_back((key(), 30_000_000i128, 90u32, OBSERVED_AT));
-    subs.push_back((other_key(), 31_000_000i128, u32::MAX, OBSERVED_AT));
+    let mut subs: Vec<(String, i128, u32, u64)> = Vec::new(&env);
+    subs.push_back((key(&env), 30_000_000i128, 90u32, OBSERVED_AT));
+    subs.push_back((other_key(&env), 31_000_000i128, u32::MAX, OBSERVED_AT));
 
     assert_eq!(
         contract_error(client.try_batch_submit_data(&oracle, &data_type(), &subs)),
         Some(invalid_confidence())
     );
     assert!(
-        client.try_get_data(&data_type(), &key()).is_err(),
+        client.try_get_data(&data_type(), &key(&env)).is_err(),
         "the valid sibling reading must not survive the revert"
     );
-}
-
-// ── submit_data_batch ───────────────────────────────────────────────────────
-
-fn submissions(env: &Env, confidence: u32) -> Vec<OracleDataSubmission> {
-    Vec::from_array(
-        env,
-        [OracleDataSubmission {
-            key: key(),
-            value: 30_000_000i128,
-            confidence,
-            timestamp: OBSERVED_AT,
-        }],
-    )
-}
-
-#[test]
-fn submit_data_batch_accepts_both_ends_of_the_range() {
-    for confidence in IN_RANGE_BOUNDARIES {
-        let (env, _admin, contract_id, oracle) = setup();
-        let client = OracleVerifierClient::new(&env, &contract_id);
-        client.submit_data_batch(&oracle, &data_type(), &submissions(&env, confidence));
-        assert_eq!(client.get_data(&data_type(), &key()).confidence, confidence);
-    }
-}
-
-#[test]
-fn submit_data_batch_rejects_every_out_of_range_score() {
-    for confidence in OUT_OF_RANGE {
-        let (env, _admin, contract_id, oracle) = setup();
-        let client = OracleVerifierClient::new(&env, &contract_id);
-        let subs = submissions(&env, confidence);
-        assert_eq!(
-            contract_error(client.try_submit_data_batch(&oracle, &data_type(), &subs)),
-            Some(invalid_confidence()),
-            "confidence {} must be rejected",
-            confidence
-        );
-    }
-}
-
-#[test]
-fn submit_data_batch_rejects_the_whole_call_on_one_bad_reading() {
-    let (env, _admin, contract_id, oracle) = setup();
-    let client = OracleVerifierClient::new(&env, &contract_id);
-
-    let subs = Vec::from_array(
-        &env,
-        [
-            OracleDataSubmission {
-                key: key(),
-                value: 30_000_000i128,
-                confidence: 90u32,
-                timestamp: OBSERVED_AT,
-            },
-            OracleDataSubmission {
-                key: other_key(),
-                value: 31_000_000i128,
-                confidence: 0u32,
-                timestamp: OBSERVED_AT,
-            },
-        ],
-    );
-    assert_eq!(
-        contract_error(client.try_submit_data_batch(&oracle, &data_type(), &subs)),
-        Some(invalid_confidence())
-    );
-    assert!(client.try_get_data(&data_type(), &key()).is_err());
 }
 
 // ── A bound on the aggregate itself ────────────────────────────────────────
@@ -338,14 +270,14 @@ fn aggregated_confidence_stays_within_zero_to_one_hundred() {
         client.submit_data(
             addr,
             &data_type(),
-            &key(),
+            &key(&env),
             &30_000_000i128,
             &confidence,
             &OBSERVED_AT,
         );
     }
 
-    let agg = client.get_aggregated(&data_type(), &key());
+    let agg = client.get_aggregated(&data_type(), &key(&env));
     assert!(
         (1..=100).contains(&agg.confidence),
         "aggregated confidence {} escaped 0-100",
