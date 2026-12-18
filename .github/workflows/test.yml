@@ -81,7 +81,7 @@ jobs:
 
       - name: Run tests
         working-directory: contracts
-        run: cargo test --quiet
+        run: cargo test --workspace --quiet
 
       - name: Build WASM targets
         working-directory: contracts
@@ -111,7 +111,7 @@ jobs:
           find scripts -name "*.sh" -type f -exec shellcheck -x {} +
 
   wasm-size:
-    name: WASM Binary Size Report
+    name: WASM Binary Size Budget
     runs-on: ubuntu-latest
     needs: build-and-test
 
@@ -136,13 +136,5 @@ jobs:
         working-directory: contracts
         run: cargo build --target wasm32v1-none --release --quiet
 
-      - name: Report binary sizes
-        working-directory: contracts
-        run: |
-          echo "| Contract | Size (KB) |"
-          echo "|----------|-----------|"
-          for f in target/wasm32v1-none/release/*.wasm; do
-            name=$(basename "$f" .wasm)
-            size=$(du -k "$f" | cut -f1)
-            echo "| $name | ${size} |"
-          done
+      - name: Check WASM size budget
+        run: make wasm-size-check
