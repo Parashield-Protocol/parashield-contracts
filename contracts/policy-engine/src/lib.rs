@@ -283,6 +283,17 @@ impl PolicyEngine {
     /// `params.premium_rate_bps` must be 1-10000; `params.coverage_amount` must be positive.
     pub fn create_product(env: Env, admin: Address, params: CreateProductParams) -> u128 {
         Self::require_admin(&env, &admin);
+
+        // Validate expected_token is a contract address (C...) (#1029).
+        let token_str = params.expected_token.to_string();
+        if token_str.len() != 56 {
+            panic_with_error!(&env, Error::InvalidAddress);
+        }
+        let mut token_buf = [0u8; 56];
+        token_str.copy_into_slice(&mut token_buf);
+        if token_buf[0] != b'C' {
+            panic_with_error!(&env, Error::InvalidAddress);
+        }
         if params.premium_rate_bps == 0 || params.premium_rate_bps > 10_000 {
             panic_with_error!(&env, Error::InvalidPremiumRate);
         }
