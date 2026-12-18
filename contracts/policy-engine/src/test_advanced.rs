@@ -617,3 +617,46 @@ fn accept_admin_succeeds_after_timelock() {
     assert_eq!(pe.get_admin(), new_admin);
     assert_eq!(pe.get_pending_admin_since(), 0);
 }
+
+#[test]
+fn pay_claim_and_cancel_use_product_expected_token_not_global_usdc() {
+    let (env, pe, admin, _oracle, user, _global_usdc) = setup();
+    let claims_proc = Address::generate(&env);
+    pe.set_claims_processor(&admin, &claims_proc);
+
+    let alt_token = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    token::StellarAssetClient::new(&env, &alt_token).mint(&user, &5_000_000_000i128);
+    token::StellarAssetClient::new(&env, &alt_token).mint(&pe.address, &500_000_0000000i128);
+
+    let pid = pe.create_product(&admin, &basic_params(&env, &alt_token));
+    let pol_pay = pe.buy_policy(
+        &user,
+        &pid,
+        &100_0000000i128,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &alt_token,
+    );
+
+    let alt_client = token::Client::new(&env, &alt_token);
+    let user_before = alt_client.balance(&user);
+    pe.pay_claim(&claims_proc, &pol_pay);
+    assert_eq!(alt_client.balance(&user), user_before + 100_0000000i128);
+
+    let pol_cancel = pe.buy_policy(
+        &user,
+        &pid,
+        &100_0000000i128,
+        &30u32,
+        &symbol_short!("kis2607"),
+        &alt_token,
+    );
+    let refund = pe.cancel_policy(
+        &user,
+        &pol_cancel,
+        &soroban_sdk::Bytes::from_slice(&env, b"test refund"),
+    );
+    assert!(refund > 0);
+}
