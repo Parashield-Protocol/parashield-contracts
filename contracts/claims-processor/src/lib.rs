@@ -2762,9 +2762,8 @@ impl ClaimsProcessor {
             combined.push_back(hash);
         }
         env.storage().persistent().set(&key, &combined);
-        env.storage()
-            .persistent()
-            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        // Align evidence retention with claim retention (#1038).
+        Self::extend_claim_ttl(&env, &key);
     }
 
     /// Retrieve attached evidence hashes for a claim if available (issue #728, #747).
@@ -3667,16 +3666,29 @@ impl ClaimsProcessor {
         }
     }
 
-    /// Extend a `Claim`/`PolicyClaim` entry's TTL to cover
+    /// Extend a `Claim`/`PolicyClaim`/`ClaimEvidence` entry's TTL to cover
     /// `CLAIM_RETENTION_SECONDS` from now (clamped to the network's max TTL),
-    /// so a claim record survives from submission through settlement or an
-    /// open-ended dispute even if it's only ever written once (issue #246).
+    /// so a claim record and its attached evidence survive from submission
+    /// through settlement or an open-ended dispute even if written once
+    /// (issue #246, #1038).
+    ///
+    /// When extending a `Claim(claim_id)` entry, any existing
+    /// `ClaimEvidence(claim_id)` entry is extended in lockstep so evidence
+    /// never expires before the claim.
     fn extend_claim_ttl(env: &Env, key: &StorageKey) {
         let desired_ledgers = (CLAIM_RETENTION_SECONDS / LEDGER_SECONDS) as u32;
         let extend_to = desired_ledgers.min(env.storage().max_ttl());
         env.storage()
             .persistent()
             .extend_ttl(key, extend_to, extend_to);
+        if let StorageKey::Claim(claim_id) = key {
+            let evidence_key = StorageKey::ClaimEvidence(*claim_id);
+            if env.storage().persistent().has(&evidence_key) {
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&evidence_key, extend_to, extend_to);
+            }
+        }
     }
 
     /// Strict ordering used by `batch_auto_process`: returns true when claim
