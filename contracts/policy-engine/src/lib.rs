@@ -851,6 +851,14 @@ impl PolicyEngine {
     /// their existing decrement behaviour, so retiring a product never leaves
     /// the pool's accounting or a live product's key untouched.
     ///
+    /// Note on record retention: freeing `ProductKey` and name uniqueness does
+    /// **not** delete `StorageKey::Product(product_id)`. The product record
+    /// remains readable via `get_product(product_id)` with
+    /// `status == ProductStatus::Deprecated` so existing policies, claims, and
+    /// off-chain indexers can still inspect historical product terms; new
+    /// purchases via `buy_policy` (and variants) are rejected with
+    /// `Error::ProductNotActive`.
+    ///
     /// Emits `product_deprecated` with the released name, category and oracle
     /// key (#990). A product can be deprecated once: repeating it would release
     /// a slot that may already belong to a successor.
@@ -1523,6 +1531,12 @@ impl PolicyEngine {
     // ── Queries ───────────────────────────────────────────────────────────────
 
     /// Return the `InsuranceProduct` for the given ID. Panics if the product does not exist.
+    ///
+    /// Intentionally returns products in any status (`Active`, `Paused`, or
+    /// `Deprecated`) so existing policies, claims, and indexers can still read
+    /// historical product metadata after deprecation; new policy purchases for
+    /// non-`Active` products are rejected by `buy_policy` with
+    /// `Error::ProductNotActive`.
     pub fn get_product(env: Env, product_id: u128) -> InsuranceProduct {
         Self::load_product(&env, product_id)
     }
