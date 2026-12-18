@@ -1,0 +1,16 @@
+# cargo-deny configuration (issue #987).
+# CI runs `cargo deny check advisories`; see .github/workflows/audit.yml.
+
+[advisories]
+version = 2
+yanked = "deny"
+# Fail on unmaintained crates only when a workspace crate depends on them
+# directly. Transitive ones (derivative, paste, chrono) come from soroban-sdk.
+unmaintained = "workspace"
+# Both crates below come from soroban-env-host, which is used only to run tests
+# natively and is not part of the deployed Wasm. Their fixes are semver-
+# incompatible with soroban-sdk 22. Remove these entries when upgrading the SDK.
+ignore = [
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 timing variability; test host only, no secrets handled" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4 AVX-512 backend bug; test host only" },
+]

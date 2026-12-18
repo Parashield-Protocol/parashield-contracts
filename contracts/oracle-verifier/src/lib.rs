@@ -30,7 +30,7 @@ pub use types::*;
 
 // ─── Storage TTL ──────────────────────────────────────────────────────────────
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
-use parashield_common::{TTL_THRESHOLD, TTL_EXTEND_TO, ADMIN_TRANSFER_TIMELOCK};
+use parashield_common::{ADMIN_TRANSFER_TIMELOCK, MAX_ORACLE_VERIFY_BATCH, TTL_EXTEND_TO, TTL_THRESHOLD};
 
 /// Maximum number of registered oracles. Bounds the median aggregation loop and
 /// the worst-case weighted sum (MAX_ORACLES * max_weight * max_value) so it
@@ -318,6 +318,8 @@ pub enum Error {
     /// key) tuple. Readings for a single stream must advance monotonically or
     /// a stale reading can overwrite a fresher one (issue #775).
     StaleReadingTimestamp = 37,
+    /// More than `MAX_ORACLE_VERIFY_BATCH` queries in one batch (issue #982).
+    BatchTooLarge = 38,
 }
 
 // ─── Contract ─────────────────────────────────────────────────────────────────
@@ -3256,10 +3258,17 @@ impl OracleVerifier {
 
     /// Batch-verify multiple oracle readings in a single invocation (#683).
     /// Eliminates per-reading cross-contract call overhead for complex claims.
+    ///
+    /// Panics with `BatchTooLarge` above `MAX_ORACLE_VERIFY_BATCH` queries so an
+    /// oversized batch fails with a typed error instead of exhausting the
+    /// network's per-transaction limits (issue #982).
     pub fn batch_verify_fresh(
         env: Env,
         queries: Vec<OracleReadingQuery>,
     ) -> Vec<bool> {
+        if queries.len() > MAX_ORACLE_VERIFY_BATCH {
+            panic_with_error!(&env, Error::BatchTooLarge);
+        }
         let mut results = Vec::new(&env);
         for i in 0..queries.len() {
             let q = queries.get_unchecked(i);
