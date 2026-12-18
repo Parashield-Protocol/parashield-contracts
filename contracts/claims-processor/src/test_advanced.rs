@@ -1089,7 +1089,7 @@ fn test_payout_delay_creates_delayed_claim_status() {
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
 
     // Set 86,400s (24 hours) payout delay
-    let delay_secs: i64 = 86_400;
+    let delay_secs: u64 = 86_400;
     cp.set_payout_delay(&w.admin, &delay_secs);
     assert_eq!(cp.get_payout_delay(), 86_400);
 
@@ -1115,7 +1115,7 @@ fn test_claim_payout_fails_before_delay_elapses() {
     let pid = create_crop_product(&w);
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
 
-    cp.set_payout_delay(&w.admin, &86_400i64);
+    cp.set_payout_delay(&w.admin, &86_400u64);
 
     let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
@@ -1137,7 +1137,7 @@ fn test_claim_payout_succeeds_after_delay_elapses() {
     let pid = create_crop_product(&w);
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
 
-    cp.set_payout_delay(&w.admin, &86_400i64);
+    cp.set_payout_delay(&w.admin, &86_400u64);
 
     let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
@@ -1205,7 +1205,7 @@ fn claim_payout_blocks_reentry_during_token_transfer() {
     );
     let cp = ClaimsProcessorClient::new(&env, &claims_id);
     cp.add_keeper(&admin, &keeper);
-    cp.set_payout_delay(&admin, &1i64);
+    cp.set_payout_delay(&admin, &1u64);
     PolicyEngineClient::new(&env, &policy_engine_id).set_claims_processor(&admin, &claims_id);
 
     let product_id = PolicyEngineClient::new(&env, &policy_engine_id).create_product(
@@ -1273,7 +1273,7 @@ fn test_claim_payout_with_token_rejects_invalid_token() {
     let pid = create_crop_product(&w);
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
 
-    cp.set_payout_delay(&w.admin, &86_400i64);
+    cp.set_payout_delay(&w.admin, &86_400u64);
 
     let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
@@ -1295,7 +1295,7 @@ fn test_claim_payout_with_token_succeeds_with_valid_token() {
     let pid = create_crop_product(&w);
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
 
-    cp.set_payout_delay(&w.admin, &86_400i64);
+    cp.set_payout_delay(&w.admin, &86_400u64);
 
     let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
@@ -1317,7 +1317,7 @@ fn test_installment_schedule_creates_correct_payments() {
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
 
     // Enable delay so process_claim doesn't pay upfront
-    cp.set_payout_delay(&w.admin, &86_400i64);
+    cp.set_payout_delay(&w.admin, &86_400u64);
 
     let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
