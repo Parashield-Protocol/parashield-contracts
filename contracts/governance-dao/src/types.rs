@@ -311,7 +311,6 @@ pub struct ProposalDepositRefunded {
     pub retained_amount: i128,
 }
 
-
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProposalCancelled {

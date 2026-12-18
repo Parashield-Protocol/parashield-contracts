@@ -38,7 +38,7 @@ fn first_submission_is_accepted() {
     client.submit_data(
         &oracle,
         &symbol_short!("weather"),
-        &symbol_short!("kis001"),
+        &String::from_str(&env, "kis001"),
         &10i128,
         &100u32,
         &1_749_900_000u64,
@@ -52,7 +52,7 @@ fn second_submission_with_a_strictly_later_timestamp_is_accepted() {
     client.submit_data(
         &oracle,
         &symbol_short!("weather"),
-        &symbol_short!("kis001"),
+        &String::from_str(&env, "kis001"),
         &10i128,
         &100u32,
         &1_749_900_000u64,
@@ -62,7 +62,7 @@ fn second_submission_with_a_strictly_later_timestamp_is_accepted() {
     client.submit_data(
         &oracle,
         &symbol_short!("weather"),
-        &symbol_short!("kis001"),
+        &String::from_str(&env, "kis001"),
         &20i128,
         &100u32,
         &1_749_900_030u64,
@@ -79,7 +79,7 @@ fn equal_timestamp_resubmission_is_rejected() {
     client.submit_data(
         &oracle,
         &symbol_short!("weather"),
-        &symbol_short!("kis001"),
+        &String::from_str(&env, "kis001"),
         &10i128,
         &100u32,
         &1_749_900_000u64,
@@ -88,7 +88,7 @@ fn equal_timestamp_resubmission_is_rejected() {
     client.submit_data(
         &oracle,
         &symbol_short!("weather"),
-        &symbol_short!("kis001"),
+        &String::from_str(&env, "kis001"),
         &20i128,
         &100u32,
         &1_749_900_000u64, // same timestamp
@@ -106,7 +106,7 @@ fn earlier_timestamp_resubmission_is_rejected() {
     client.submit_data(
         &oracle,
         &symbol_short!("weather"),
-        &symbol_short!("kis001"),
+        &String::from_str(&env, "kis001"),
         &10i128,
         &100u32,
         &1_749_900_060u64,
@@ -116,7 +116,7 @@ fn earlier_timestamp_resubmission_is_rejected() {
     client.submit_data(
         &oracle,
         &symbol_short!("weather"),
-        &symbol_short!("kis001"),
+        &String::from_str(&env, "kis001"),
         &20i128,
         &100u32,
         &1_749_900_030u64,
@@ -132,7 +132,7 @@ fn monotonic_guard_is_scoped_per_key() {
     client.submit_data(
         &oracle,
         &symbol_short!("weather"),
-        &symbol_short!("kis001"),
+        &String::from_str(&env, "kis001"),
         &10i128,
         &100u32,
         &1_749_900_060u64,
@@ -142,7 +142,7 @@ fn monotonic_guard_is_scoped_per_key() {
     client.submit_data(
         &oracle,
         &symbol_short!("weather"),
-        &symbol_short!("kis002"),
+        &String::from_str(&env, "kis002"),
         &20i128,
         &100u32,
         &1_749_900_030u64,

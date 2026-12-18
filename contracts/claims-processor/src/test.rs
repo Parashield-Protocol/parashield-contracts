@@ -1,34 +1,33 @@
 use super::*;
+use parashield_oracle_verifier::{OracleVerifier, OracleVerifierClient};
+use parashield_policy_engine::{
+    CreateProductParams, PolicyEngine, PolicyEngineClient, TriggerComparison, TriggerType,
+};
+use parashield_risk_pool::{RiskPool, RiskPoolClient};
 use soroban_sdk::{
     symbol_short,
     testutils::{storage::Persistent as _, Address as _, Ledger},
     token::{Client as TokenClient, StellarAssetClient},
     Env,
 };
-use parashield_oracle_verifier::{OracleVerifier, OracleVerifierClient};
-use parashield_policy_engine::{
-    PolicyEngine, PolicyEngineClient,
-    TriggerType, TriggerComparison, CreateProductParams,
-};
-use parashield_risk_pool::{RiskPool, RiskPoolClient};
 
 const COVERAGE: i128 = 1_000_000_000; // 100 USDC
 
 struct World {
-    env:       Env,
-    admin:     Address,
-    keeper:    Address,
-    oracle_w:  Address,
-    usdc:      Address,
+    env: Env,
+    admin: Address,
+    keeper: Address,
+    oracle_w: Address,
+    usdc: Address,
     oracle_id: Address,
     policy_id: Address,
     claims_id: Address,
-    pool_id:   Address,
+    pool_id: Address,
     /// Third-party LP that funds the pool. The risk pool refuses to let its
     /// admin take an LP position (issue #568), so the pool's capital has to
     /// come from somewhere else — and tests that want a solvent pool have to
     /// say who is providing it.
-    lp:        Address,
+    lp: Address,
 }
 
 fn deploy() -> World {
@@ -37,27 +36,35 @@ fn deploy() -> World {
     env.cost_estimate().budget().reset_unlimited();
     env.ledger().with_mut(|l| l.timestamp = 1_000_000);
 
-    let admin  = Address::generate(&env);
+    let admin = Address::generate(&env);
     let keeper = Address::generate(&env);
     let oracle_wallet = Address::generate(&env);
     let lp = Address::generate(&env);
 
-    let usdc = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let usdc = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
 
     // 1. Deploy oracle verifier
     let oracle_id = env.register(OracleVerifier, ());
     OracleVerifierClient::new(&env, &oracle_id).initialize(&admin);
-    OracleVerifierClient::new(&env, &oracle_id)
-        .add_oracle(&admin, &oracle_wallet, &symbol_short!("weather"), &90u32);
+    OracleVerifierClient::new(&env, &oracle_id).add_oracle(
+        &admin,
+        &oracle_wallet,
+        &symbol_short!("weather"),
+        &90u32,
+    );
 
     // 2. Deploy risk pool (category: crop)
-    let backstop = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+    let backstop = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
     let treasury = Address::generate(&env);
     let pool_id = env.register(RiskPool, ());
 
     // 3. Deploy policy engine (placeholder for risk pool init)
     let policy_id = env.register(PolicyEngine, ());
-    
+
     // 4. Deploy claims processor (placeholder for risk pool init)
     let claims_id = env.register(ClaimsProcessor, ());
 
@@ -73,43 +80,56 @@ fn deploy() -> World {
     );
 
     // Initialize other contracts
-    PolicyEngineClient::new(&env, &policy_id)
-        .initialize(&admin, &usdc, &oracle_id);
-    
-    ClaimsProcessorClient::new(&env, &claims_id)
-        .initialize(&admin, &policy_id, &pool_id, &oracle_id, &604_800u64);
-    
+    PolicyEngineClient::new(&env, &policy_id).initialize(&admin, &usdc, &oracle_id);
+
+    ClaimsProcessorClient::new(&env, &claims_id).initialize(
+        &admin,
+        &policy_id,
+        &pool_id,
+        &oracle_id,
+        &604_800u64,
+    );
+
     // Authorize keeper on the claims processor
-    ClaimsProcessorClient::new(&env, &claims_id)
-        .add_keeper(&admin, &keeper);
+    ClaimsProcessorClient::new(&env, &claims_id).add_keeper(&admin, &keeper);
 
     // Wire claims processor as authorized caller on policy engine
-    PolicyEngineClient::new(&env, &policy_id)
-        .set_claims_processor(&admin, &claims_id);
+    PolicyEngineClient::new(&env, &policy_id).set_claims_processor(&admin, &claims_id);
 
     // Register crop claim type
     ClaimsProcessorClient::new(&env, &claims_id)
         .register_claim_type(&admin, &symbol_short!("crop"));
 
-    World { env, admin, keeper, oracle_w: oracle_wallet, usdc, oracle_id, policy_id, claims_id, pool_id, lp }
+    World {
+        env,
+        admin,
+        keeper,
+        oracle_w: oracle_wallet,
+        usdc,
+        oracle_id,
+        policy_id,
+        claims_id,
+        pool_id,
+        lp,
+    }
 }
 
 fn create_crop_product(w: &World) -> u128 {
     PolicyEngineClient::new(&w.env, &w.policy_id).create_product(
         &w.admin,
         &CreateProductParams {
-            name:               soroban_sdk::String::from_str(&w.env, "crop_kism"),
-            category:           symbol_short!("crop"),
-            oracle_key:         symbol_short!("kis2606"),
-            trigger_type:       TriggerType::Threshold,
-            oracle_data_type:   symbol_short!("weather"),
-            trigger_threshold:  50_000_000,
+            name: soroban_sdk::String::from_str(&w.env, "crop_kism"),
+            category: symbol_short!("crop"),
+            oracle_key: symbol_short!("kis2606"),
+            trigger_type: TriggerType::Threshold,
+            oracle_data_type: symbol_short!("weather"),
+            trigger_threshold: 50_000_000,
             trigger_comparison: TriggerComparison::LessThan,
-            coverage_min:       100_000_000,
-            coverage_max:       10_000_000_000,
-            premium_rate_bps:   500,
-            max_duration_days:  365,
-            expected_token:     w.usdc.clone(),
+            coverage_min: 100_000_000,
+            coverage_max: 10_000_000_000,
+            premium_rate_bps: 500,
+            max_duration_days: 365,
+            expected_token: w.usdc.clone(),
         },
     )
 }
@@ -122,13 +142,19 @@ fn buy_crop_policy(w: &World, buyer: &Address, product_id: u128) -> u128 {
     StellarAssetClient::new(&w.env, &w.usdc).mint(&w.lp, &5_000_000_000i128);
     RiskPoolClient::new(&w.env, &w.pool_id).deposit(&w.lp, &5_000_000_000i128, &0i128, &false);
     StellarAssetClient::new(&w.env, &w.usdc).mint(&w.policy_id, &10_000_000_000i128);
-    
-    let policy_id = PolicyEngineClient::new(&w.env, &w.policy_id)
-        .buy_policy(buyer, &product_id, &COVERAGE, &30u32, &symbol_short!("kis2606"), &w.usdc);
-    
+
+    let policy_id = PolicyEngineClient::new(&w.env, &w.policy_id).buy_policy(
+        buyer,
+        &product_id,
+        &COVERAGE,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &w.usdc,
+    );
+
     // Lock coverage in the pool for this policy
     RiskPoolClient::new(&w.env, &w.pool_id).lock_for_policy(&w.admin, &policy_id, &COVERAGE);
-    
+
     policy_id
 }
 
@@ -136,7 +162,7 @@ fn submit_rainfall(w: &World, mm_7dec: i128) {
     OracleVerifierClient::new(&w.env, &w.oracle_id).submit_data(
         &w.oracle_w,
         &symbol_short!("weather"),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&w.env, "kis2606"),
         &mm_7dec,
         &95u32,
         &w.env.ledger().timestamp(),
@@ -148,16 +174,16 @@ fn submit_rainfall(w: &World, mm_7dec: i128) {
 /// Buy policy → oracle submits below threshold → auto_process pays out.
 #[test]
 fn test_drought_trigger_pays_out() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
 
     // 32mm < 50mm threshold → trigger MET
     submit_rainfall(&w, 32_000_000);
 
-    let result = ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .auto_process(&w.keeper, &pol_id, &None);
+    let result =
+        ClaimsProcessorClient::new(&w.env, &w.claims_id).auto_process(&w.keeper, &pol_id, &None);
 
     assert_eq!(result, ClaimResult::Paid);
     // Buyer: minted 5_000_000_000, paid 50_000_000 premium, received 1_000_000_000 coverage
@@ -168,41 +194,50 @@ fn test_drought_trigger_pays_out() {
 /// Buy policy → oracle submits above threshold → auto_process rejects.
 #[test]
 fn test_good_rainfall_no_payout() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
 
     // 72mm > 50mm → trigger NOT met
     submit_rainfall(&w, 72_000_000);
 
-    let result = ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .auto_process(&w.keeper, &pol_id, &None);
+    let result =
+        ClaimsProcessorClient::new(&w.env, &w.claims_id).auto_process(&w.keeper, &pol_id, &None);
 
     assert_eq!(result, ClaimResult::Rejected);
     // Buyer: minted 5_000_000_000, paid 50_000_000 premium, no payout received
     let buyer_bal = soroban_sdk::token::Client::new(&w.env, &w.usdc).balance(&buyer);
-    assert_eq!(buyer_bal, 5_000_000_000 - 4_109_590, "no payout when trigger not met");
+    assert_eq!(
+        buyer_bal,
+        5_000_000_000 - 4_109_590,
+        "no payout when trigger not met"
+    );
 }
 
 /// Policy past end_time with no trigger → auto_process marks Expired.
 #[test]
 fn test_expired_policy_no_payout() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
 
     // Advance time past policy duration AND claim_deadline window (#1004).
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let deadline = cp.get_claim_deadline();
-    w.env.ledger().with_mut(|l| l.timestamp += 31 * 86_400 + deadline);
+    w.env
+        .ledger()
+        .with_mut(|l| l.timestamp += 31 * 86_400 + deadline);
 
     let result = cp.auto_process(&w.keeper, &pol_id, &None);
 
     assert_eq!(result, ClaimResult::Expired);
     let policy = PolicyEngineClient::new(&w.env, &w.policy_id).get_policy(&pol_id);
-    assert_eq!(policy.status, parashield_policy_engine::PolicyStatus::Expired);
+    assert_eq!(
+        policy.status,
+        parashield_policy_engine::PolicyStatus::Expired
+    );
 }
 
 /// Expiring a policy must free its earmarked capital in the same transaction.
@@ -213,19 +248,24 @@ fn test_expired_policy_no_payout() {
 /// shrinking the liquidity available to underwrite new policies.
 #[test]
 fn test_expired_policy_releases_pool_capital() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
 
     let pool = RiskPoolClient::new(&w.env, &w.pool_id);
     let locked_while_active = pool.get_stats().total_locked;
-    assert_eq!(locked_while_active, COVERAGE, "coverage should be locked while active");
+    assert_eq!(
+        locked_while_active, COVERAGE,
+        "coverage should be locked while active"
+    );
 
     // Advance past the 30-day policy duration AND claim_deadline window (#1004).
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let deadline = cp.get_claim_deadline();
-    w.env.ledger().with_mut(|l| l.timestamp += 31 * 86_400 + deadline);
+    w.env
+        .ledger()
+        .with_mut(|l| l.timestamp += 31 * 86_400 + deadline);
 
     let result = cp.auto_process(&w.keeper, &pol_id, &None);
     assert_eq!(result, ClaimResult::Expired);
@@ -241,18 +281,18 @@ fn test_expired_policy_releases_pool_capital() {
 /// auto_process on already-paid policy returns AlreadyProcessed (idempotent).
 #[test]
 fn test_double_process_idempotent() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
 
     submit_rainfall(&w, 20_000_000); // 20mm — well below threshold
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
-    let first  = cp.auto_process(&w.keeper, &pol_id, &None);
+    let first = cp.auto_process(&w.keeper, &pol_id, &None);
     let second = cp.auto_process(&w.keeper, &pol_id, &None);
 
-    assert_eq!(first,  ClaimResult::Paid);
+    assert_eq!(first, ClaimResult::Paid);
     assert_eq!(second, ClaimResult::AlreadyProcessed);
 
     // Buyer should NOT receive double coverage — exactly one payout
@@ -262,9 +302,9 @@ fn test_double_process_idempotent() {
 
 #[test]
 fn test_process_claim_is_idempotent_after_first_settlement() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
@@ -281,9 +321,9 @@ fn test_process_claim_is_idempotent_after_first_settlement() {
 #[test]
 #[should_panic(expected = "Error(Contract, #6)")]
 fn test_double_submit_claim_panics() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
@@ -297,29 +337,28 @@ fn test_double_submit_claim_panics() {
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn test_non_policyholder_cannot_submit_claim() {
-    let w        = deploy();
-    let pid      = create_crop_product(&w);
-    let buyer    = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let stranger = Address::generate(&w.env);
-    let pol_id   = buy_crop_policy(&w, &buyer, pid);
+    let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
-    ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .submit_claim(&stranger, &pol_id);
+    ClaimsProcessorClient::new(&w.env, &w.claims_id).submit_claim(&stranger, &pol_id);
 }
 
 /// submit_claim on an expired policy must panic with PolicyExpired error.
 #[test]
 #[should_panic(expected = "Error(Contract, #25)")]
 fn test_submit_claim_on_expired_policy_fails() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
-    
+
     // Advance time past the 30-day policy duration
     w.env.ledger().with_mut(|l| l.timestamp += 31 * 86_400);
-    
+
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     cp.submit_claim(&buyer, &pol_id);
 }
@@ -327,38 +366,38 @@ fn test_submit_claim_on_expired_policy_fails() {
 #[test]
 #[should_panic(expected = "Error(Contract, #25)")]
 fn test_submit_claim_before_start_time_fails() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
-    
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
+
     let pol_id = buy_crop_policy(&w, &buyer, pid);
-    
+
     w.env.ledger().with_mut(|l| l.timestamp -= 100);
-    
+
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     cp.submit_claim(&buyer, &pol_id);
 }
 
 #[test]
 fn test_submit_claim_exactly_at_start_time_succeeds() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
-    
+
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     cp.submit_claim(&buyer, &pol_id);
 }
 
 #[test]
 fn test_submit_claim_exactly_at_end_time_succeeds() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
-    
+
     w.env.ledger().with_mut(|l| l.timestamp += 30 * 86_400);
-    
+
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     cp.submit_claim(&buyer, &pol_id);
 }
@@ -366,15 +405,15 @@ fn test_submit_claim_exactly_at_end_time_succeeds() {
 /// Manual submit_claim + process_claim flow works end-to-end.
 #[test]
 fn test_manual_claim_flow() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 30_000_000); // below threshold
 
-    let cp       = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
-    let result   = cp.process_claim(&w.keeper, &claim_id, &None);
+    let result = cp.process_claim(&w.keeper, &claim_id, &None);
 
     assert_eq!(result, ClaimResult::Paid);
     let claim = cp.get_claim(&claim_id);
@@ -388,27 +427,26 @@ fn test_manual_claim_flow() {
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn test_auto_process_rejects_unregistered_keeper() {
-    let w        = deploy();
-    let pid      = create_crop_product(&w);
-    let buyer    = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let stranger = Address::generate(&w.env);
-    let pol_id   = buy_crop_policy(&w, &buyer, pid);
+    let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     // `stranger` is not in the keeper registry → Unauthorized
-    ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .auto_process(&stranger, &pol_id, &None);
+    ClaimsProcessorClient::new(&w.env, &w.claims_id).auto_process(&stranger, &pol_id, &None);
 }
 
 /// process_claim from an unregistered address is rejected.
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn test_process_claim_rejects_unregistered_keeper() {
-    let w        = deploy();
-    let pid      = create_crop_product(&w);
-    let buyer    = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let stranger = Address::generate(&w.env);
-    let pol_id   = buy_crop_policy(&w, &buyer, pid);
+    let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
@@ -420,9 +458,9 @@ fn test_process_claim_rejects_unregistered_keeper() {
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn test_removed_keeper_cannot_process() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
@@ -435,11 +473,10 @@ fn test_removed_keeper_cannot_process() {
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn test_non_admin_cannot_add_keeper() {
-    let w        = deploy();
+    let w = deploy();
     let stranger = Address::generate(&w.env);
     let new_keep = Address::generate(&w.env);
-    ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .add_keeper(&stranger, &new_keep);
+    ClaimsProcessorClient::new(&w.env, &w.claims_id).add_keeper(&stranger, &new_keep);
 }
 
 // ── Pending queue lifecycle (Issues #76, #74) ────────────────────────────────
@@ -448,9 +485,9 @@ fn test_non_admin_cannot_add_keeper() {
 /// from the pending queue — the queue never accumulates settled claims.
 #[test]
 fn test_pending_queue_cleared_after_auto_process() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
@@ -461,15 +498,19 @@ fn test_pending_queue_cleared_after_auto_process() {
     assert_eq!(result, ClaimResult::Paid);
 
     // Settled claim must not linger in the pending queue.
-    assert_eq!(cp.get_pending_claims().len(), 0, "settled claim left in queue");
+    assert_eq!(
+        cp.get_pending_claims().len(),
+        0,
+        "settled claim left in queue"
+    );
 }
 
 /// submit_claim enqueues; process_claim settlement dequeues.
 #[test]
 fn test_pending_queue_cleared_after_process_claim() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 30_000_000);
 
@@ -478,15 +519,19 @@ fn test_pending_queue_cleared_after_process_claim() {
     assert_eq!(cp.get_pending_claims().len(), 1);
 
     cp.process_claim(&w.keeper, &claim_id, &None);
-    assert_eq!(cp.get_pending_claims().len(), 0, "settled claim left in queue");
+    assert_eq!(
+        cp.get_pending_claims().len(),
+        0,
+        "settled claim left in queue"
+    );
 }
 
 /// Disputing a still-pending claim removes it from the pending queue.
 #[test]
 fn test_dispute_pending_claim_dequeues() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 30_000_000);
 
@@ -496,7 +541,11 @@ fn test_dispute_pending_claim_dequeues() {
 
     cp.dispute_claim(&buyer, &claim_id, &symbol_short!("disagree"));
     assert_eq!(cp.get_claim(&claim_id).status, ClaimStatus::Disputed);
-    assert_eq!(cp.get_pending_claims().len(), 0, "disputed claim left in queue");
+    assert_eq!(
+        cp.get_pending_claims().len(),
+        0,
+        "disputed claim left in queue"
+    );
 }
 
 // ── Dispute status guard (Issue #78) ─────────────────────────────────────────
@@ -505,9 +554,9 @@ fn test_dispute_pending_claim_dequeues() {
 #[test]
 #[should_panic(expected = "Error(Contract, #7)")]
 fn test_cannot_dispute_paid_claim() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
@@ -523,9 +572,9 @@ fn test_cannot_dispute_paid_claim() {
 /// A rejected claim may be disputed; re-disputing it then fails.
 #[test]
 fn test_rejected_claim_disputable_then_locked() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 72_000_000); // above threshold → rejected
 
@@ -543,9 +592,9 @@ fn test_rejected_claim_disputable_then_locked() {
 #[test]
 #[should_panic(expected = "Error(Contract, #7)")]
 fn test_cannot_redispute_disputed_claim() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 72_000_000);
 
@@ -562,9 +611,9 @@ fn test_cannot_redispute_disputed_claim() {
 #[test]
 #[should_panic(expected = "Error(Contract, #31)")]
 fn test_dispute_claim_empty_reason_fails() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 72_000_000);
 
@@ -582,16 +631,21 @@ fn test_dispute_claim_empty_reason_fails() {
 fn test_initialize_with_valid_addresses_succeeds() {
     let env = Env::default();
     env.mock_all_auths();
-    
-    let admin           = Address::generate(&env);
-    let policy_engine   = Address::generate(&env);
-    let risk_pool       = Address::generate(&env);
+
+    let admin = Address::generate(&env);
+    let policy_engine = Address::generate(&env);
+    let risk_pool = Address::generate(&env);
     let oracle_verifier = Address::generate(&env);
-    
+
     let claims_id = env.register(ClaimsProcessor, ());
-    ClaimsProcessorClient::new(&env, &claims_id)
-        .initialize(&admin, &policy_engine, &risk_pool, &oracle_verifier, &604_800u64);
-    
+    ClaimsProcessorClient::new(&env, &claims_id).initialize(
+        &admin,
+        &policy_engine,
+        &risk_pool,
+        &oracle_verifier,
+        &604_800u64,
+    );
+
     // Should succeed without panic
     let stored_admin = ClaimsProcessorClient::new(&env, &claims_id).get_admin();
     assert_eq!(stored_admin, admin);
@@ -607,15 +661,18 @@ fn test_address_validation_function_exists() {
     // Actual invalid address testing is limited by Soroban's type-safe Address type
     let env = Env::default();
     let valid_addr = Address::generate(&env);
-    
+
     // The validation should succeed for valid addresses
     // We can't test invalid addresses because Address::from_string() would fail first
     let addr_str = valid_addr.to_string();
     assert_eq!(addr_str.len(), 56, "Stellar addresses are 56 characters");
-    
+
     let mut buf = [0u8; 56];
     addr_str.copy_into_slice(&mut buf);
-    assert!(buf[0] == b'G' || buf[0] == b'C', "Stellar addresses start with 'G' or 'C'");
+    assert!(
+        buf[0] == b'G' || buf[0] == b'C',
+        "Stellar addresses start with 'G' or 'C'"
+    );
 }
 
 // ── Keeper authorization ───────────────────────────────────────────────────────
@@ -624,25 +681,24 @@ fn test_address_validation_function_exists() {
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn test_non_keeper_cannot_auto_process() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     // A stranger that is not an authorized keeper tries to auto_process
     let stranger = Address::generate(&w.env);
-    ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .auto_process(&stranger, &pol_id, &None);
+    ClaimsProcessorClient::new(&w.env, &w.claims_id).auto_process(&stranger, &pol_id, &None);
 }
 
 /// Non-keeper cannot call process_claim.
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn test_non_keeper_cannot_process_claim() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
@@ -661,9 +717,9 @@ fn test_non_keeper_cannot_process_claim() {
 /// process_claim level (PolicyClaim check at line 292 of lib.rs).
 #[test]
 fn test_process_claim_double_processing_returns_already_processed() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
 
     // Submit low rainfall so the trigger is met
@@ -690,18 +746,22 @@ fn test_process_claim_double_processing_returns_already_processed() {
 #[test]
 fn test_batch_auto_process_empty_pending_list() {
     let w = deploy();
-    
+
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
-    
+
     // Verify no pending claims exist initially
     assert_eq!(cp.get_pending_claims().len(), 0);
-    
+
     // Call batch_auto_process with limit=10 on an empty list
     let results = cp.batch_auto_process(&w.keeper, &10u32);
-    
+
     // Must return an empty vector
-    assert_eq!(results.len(), 0, "batch_auto_process must return empty vec when pending list is empty");
-    
+    assert_eq!(
+        results.len(),
+        0,
+        "batch_auto_process must return empty vec when pending list is empty"
+    );
+
     // Pending list should still be empty
     assert_eq!(cp.get_pending_claims().len(), 0);
 }
@@ -723,8 +783,11 @@ fn test_batch_auto_process_zero_limit_rejected() {
 fn test_dispute_nonexistent_claim_fails() {
     let w = deploy();
     let claimant = Address::generate(&w.env);
-    ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .dispute_claim(&claimant, &999_999u128, &symbol_short!("reason"));
+    ClaimsProcessorClient::new(&w.env, &w.claims_id).dispute_claim(
+        &claimant,
+        &999_999u128,
+        &symbol_short!("reason"),
+    );
 }
 
 /// Disputing a claim that has already been paid out must fail with
@@ -732,15 +795,18 @@ fn test_dispute_nonexistent_claim_fails() {
 #[test]
 #[should_panic(expected = "Error(Contract, #7)")]
 fn test_dispute_paid_claim_fails() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 30_000_000); // below threshold
 
-    let cp       = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
-    assert_eq!(cp.process_claim(&w.keeper, &claim_id, &None), ClaimResult::Paid);
+    assert_eq!(
+        cp.process_claim(&w.keeper, &claim_id, &None),
+        ClaimResult::Paid
+    );
 
     cp.dispute_claim(&buyer, &claim_id, &symbol_short!("reason"));
 }
@@ -750,13 +816,13 @@ fn test_dispute_paid_claim_fails() {
 #[test]
 #[should_panic(expected = "Error(Contract, #7)")]
 fn test_dispute_already_disputed_claim_fails() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
-    let cp       = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
     cp.dispute_claim(&buyer, &claim_id, &symbol_short!("first"));
 
@@ -771,21 +837,28 @@ fn test_dispute_already_disputed_claim_fails() {
 /// of expiring prematurely and losing the underlying fund record.
 #[test]
 fn test_submitted_claim_ttl_is_extended() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 30_000_000);
 
-    let cp       = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
 
     let ttl = w.env.as_contract(&w.claims_id, || {
-        w.env.storage().persistent().get_ttl(&StorageKey::Claim(claim_id))
+        w.env
+            .storage()
+            .persistent()
+            .get_ttl(&StorageKey::Claim(claim_id))
     });
     // Must be extended well beyond the default archival threshold, not left
     // at whatever minimal TTL a fresh write happens to get.
-    assert!(ttl > TTL_THRESHOLD, "claim TTL {} was not extended past the bump threshold", ttl);
+    assert!(
+        ttl > TTL_THRESHOLD,
+        "claim TTL {} was not extended past the bump threshold",
+        ttl
+    );
 }
 
 // ── escalation (issue #376) ───────────────────────────────────────────────────
@@ -899,7 +972,9 @@ fn test_issue_525_escalate_claim_emits_event() {
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
 
     let now = w.env.ledger().timestamp();
-    w.env.ledger().with_mut(|l| l.timestamp = now + 7 * 24 * 60 * 60 + 1);
+    w.env
+        .ledger()
+        .with_mut(|l| l.timestamp = now + 7 * 24 * 60 * 60 + 1);
 
     cp.escalate_claim(&buyer, &claim_id);
 
@@ -911,7 +986,10 @@ fn test_issue_525_escalate_claim_emits_event() {
                 .iter()
                 .any(|t| Symbol::try_from_val(&w.env, &t) == Ok(topic_sym.clone()))
     });
-    assert!(event_found, "ClaimEscalated event must be emitted on escalation");
+    assert!(
+        event_found,
+        "ClaimEscalated event must be emitted on escalation"
+    );
 
     assert_eq!(cp.get_claim(&claim_id).status, ClaimStatus::Escalated);
 }
@@ -1094,12 +1172,16 @@ fn overdue_claims_can_be_listed() {
     let (w, claim_id, _buyer) = pending_claim();
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
 
-    assert_eq!(cp.get_escalatable_claims().len(), 0, "nothing overdue yet");
+    assert_eq!(
+        cp.get_escalatable_claims(&0, &10).len(),
+        0,
+        "nothing overdue yet"
+    );
 
     let now = w.env.ledger().timestamp();
     w.env.ledger().set_timestamp(now + 7 * 24 * 60 * 60 + 1);
 
-    let overdue = cp.get_escalatable_claims();
+    let overdue = cp.get_escalatable_claims(&0, &10);
     assert_eq!(overdue.len(), 1);
     assert_eq!(overdue.get_unchecked(0), claim_id);
 }
@@ -1115,9 +1197,8 @@ fn an_escalated_claim_leaves_the_pending_queue() {
 
     // A keeper sweeping pending claims should not keep retrying one that has
     // been handed to manual review.
-    assert_eq!(cp.get_escalatable_claims().len(), 0);
+    assert_eq!(cp.get_escalatable_claims(&0, &10).len(), 0);
 }
-
 
 #[test]
 fn claim_age_reports_zero_pending_time_once_resolved() {
@@ -1151,21 +1232,21 @@ fn claim_age_reports_zero_pending_time_once_resolved() {
 /// re-adding it to the pending queue for re-processing by a keeper.
 #[test]
 fn test_resolve_dispute_succeeds() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
-    
+
     cp.dispute_claim(&buyer, &claim_id, &symbol_short!("disagree"));
     assert_eq!(cp.get_claim(&claim_id).status, ClaimStatus::Disputed);
     assert_eq!(cp.get_pending_claims().len(), 0);
-    
+
     cp.resolve_dispute(&w.admin, &claim_id);
-    
+
     let claim = cp.get_claim(&claim_id);
     assert_eq!(claim.status, ClaimStatus::Pending);
     assert_eq!(claim.dispute_reason, None);
@@ -1209,24 +1290,23 @@ fn test_resolve_dispute_rejected_while_paused() {
 #[should_panic(expected = "Error(Contract, #4)")]
 fn test_resolve_dispute_nonexistent_claim_fails() {
     let w = deploy();
-    ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .resolve_dispute(&w.admin, &999_999u128);
+    ClaimsProcessorClient::new(&w.env, &w.claims_id).resolve_dispute(&w.admin, &999_999u128);
 }
 
 /// Only admin can call resolve_dispute; non-admin is rejected.
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn test_resolve_dispute_non_admin_fails() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
     cp.dispute_claim(&buyer, &claim_id, &symbol_short!("disagree"));
-    
+
     let stranger = Address::generate(&w.env);
     cp.resolve_dispute(&stranger, &claim_id);
 }
@@ -1235,39 +1315,39 @@ fn test_resolve_dispute_non_admin_fails() {
 #[test]
 #[should_panic(expected = "Error(Contract, #7)")]
 fn test_resolve_dispute_non_disputed_claim_fails() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
-    
+
     cp.resolve_dispute(&w.admin, &claim_id);
 }
 
 /// After resolving a dispute, the claim can be successfully processed by keeper.
 #[test]
 fn test_resolved_dispute_can_be_processed() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
-    
+
     cp.dispute_claim(&buyer, &claim_id, &symbol_short!("disagree"));
     cp.resolve_dispute(&w.admin, &claim_id);
-    
+
     let result = cp.process_claim(&w.keeper, &claim_id, &None);
     assert_eq!(result, ClaimResult::Paid);
-    
+
     let claim = cp.get_claim(&claim_id);
     assert_eq!(claim.status, ClaimStatus::Paid);
-    
+
     let balance = soroban_sdk::token::Client::new(&w.env, &w.usdc).balance(&buyer);
     assert_eq!(balance, 5_000_000_000 - 4_109_590 + 1_000_000_000);
 }
@@ -1276,16 +1356,16 @@ fn test_resolved_dispute_can_be_processed() {
 #[test]
 #[should_panic(expected = "Error(Contract, #7)")]
 fn test_resolve_dispute_paid_claim_fails() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
     cp.process_claim(&w.keeper, &claim_id, &None);
-    
+
     cp.resolve_dispute(&w.admin, &claim_id);
 }
 
@@ -1387,7 +1467,8 @@ fn empty_history() -> ClaimantHistory {
 #[test]
 fn fraud_score_is_zero_for_first_ever_submission() {
     let cfg = strict_block_config();
-    let (score, flags) = ClaimsProcessor::score_submission(&cfg, 1_000, &empty_history(), 500_000_000);
+    let (score, flags) =
+        ClaimsProcessor::score_submission(&cfg, 1_000, &empty_history(), 500_000_000);
     assert_eq!(score, 0);
     assert_eq!(flags, 0);
 }
@@ -1531,8 +1612,7 @@ fn fraud_threshold_above_max_rejected() {
     let w = deploy();
     let mut cfg = strict_block_config();
     cfg.fraud_threshold_score = 101;
-    ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .set_fraud_config(&w.admin, &cfg);
+    ClaimsProcessorClient::new(&w.env, &w.claims_id).set_fraud_config(&w.admin, &cfg);
 }
 
 /// In `Block` mode, a burst-triggering submission panics with
@@ -1574,10 +1654,10 @@ fn block_mode_rejects_burst_triggering_submission() {
             max_coverage_ever: 100_000_000,
             total_submissions: 1,
         };
-        w.env.storage().persistent().set(
-            &StorageKey::ClaimantHistory(buyer.clone()),
-            &hist,
-        );
+        w.env
+            .storage()
+            .persistent()
+            .set(&StorageKey::ClaimantHistory(buyer.clone()), &hist);
     });
 
     // This submission is inside the rate window relative to the planted
@@ -1614,10 +1694,10 @@ fn flag_only_mode_records_but_admits_submission() {
             max_coverage_ever: 100_000_000,
             total_submissions: 1,
         };
-        w.env.storage().persistent().set(
-            &StorageKey::ClaimantHistory(buyer.clone()),
-            &hist,
-        );
+        w.env
+            .storage()
+            .persistent()
+            .set(&StorageKey::ClaimantHistory(buyer.clone()), &hist);
     });
 
     let claim_id = cp.submit_claim(&buyer, &pol_id);
@@ -1634,17 +1714,16 @@ fn flag_only_mode_records_but_admits_submission() {
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
 fn test_settlement_rejects_claim_when_policyholder_changed() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let new_holder = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
-    PolicyEngineClient::new(&w.env, &w.policy_id)
-        .transfer_policy(&buyer, &new_holder, &pol_id);
+    PolicyEngineClient::new(&w.env, &w.policy_id).transfer_policy(&buyer, &new_holder, &pol_id);
 
     cp.process_claim(&w.keeper, &claim_id, &None);
 }
@@ -1652,17 +1731,16 @@ fn test_settlement_rejects_claim_when_policyholder_changed() {
 /// The guard leaves the claim pending and unpaid, so nothing is lost.
 #[test]
 fn test_mismatched_claim_stays_pending_and_unpaid() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let new_holder = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
-    PolicyEngineClient::new(&w.env, &w.policy_id)
-        .transfer_policy(&buyer, &new_holder, &pol_id);
+    PolicyEngineClient::new(&w.env, &w.policy_id).transfer_policy(&buyer, &new_holder, &pol_id);
 
     assert!(cp.try_process_claim(&w.keeper, &claim_id, &None).is_err());
     assert_eq!(cp.get_claim(&claim_id).status, ClaimStatus::Pending);
@@ -1673,15 +1751,18 @@ fn test_mismatched_claim_stays_pending_and_unpaid() {
 /// Unchanged holder: settlement still pays out as before.
 #[test]
 fn test_matching_claimant_still_settles() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
-    assert_eq!(cp.process_claim(&w.keeper, &claim_id, &None), ClaimResult::Paid);
+    assert_eq!(
+        cp.process_claim(&w.keeper, &claim_id, &None),
+        ClaimResult::Paid
+    );
 }
 
 // ── Admin may not be the claimant (issue #566) ────────────────────────────────
@@ -1694,13 +1775,12 @@ fn test_matching_claimant_still_settles() {
 #[test]
 #[should_panic(expected = "Error(Contract, #29)")]
 fn test_admin_cannot_file_claim_on_own_policy() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
+    let w = deploy();
+    let pid = create_crop_product(&w);
     let pol_id = buy_crop_policy(&w, &w.admin, pid);
     submit_rainfall(&w, 20_000_000);
 
-    ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .submit_claim(&w.admin, &pol_id);
+    ClaimsProcessorClient::new(&w.env, &w.claims_id).submit_claim(&w.admin, &pol_id);
 }
 
 /// The batch entry point must not be a way around the single-claim guard —
@@ -1708,8 +1788,8 @@ fn test_admin_cannot_file_claim_on_own_policy() {
 #[test]
 #[should_panic(expected = "Error(Contract, #29)")]
 fn test_admin_cannot_file_claim_through_batch() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
+    let w = deploy();
+    let pid = create_crop_product(&w);
     let pol_id = buy_crop_policy(&w, &w.admin, pid);
     submit_rainfall(&w, 20_000_000);
 
@@ -1722,8 +1802,8 @@ fn test_admin_cannot_file_claim_through_batch() {
 /// someone else and the id sequence did not advance.
 #[test]
 fn test_admin_claim_attempt_writes_nothing() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
+    let w = deploy();
+    let pid = create_crop_product(&w);
     let pol_id = buy_crop_policy(&w, &w.admin, pid);
     submit_rainfall(&w, 20_000_000);
 
@@ -1733,7 +1813,6 @@ fn test_admin_claim_attempt_writes_nothing() {
     assert_eq!(cp.get_pending_claims().len(), 0);
 }
 
-/// An ordinary policyholder is unaffected — the guard is scoped to the
 // ── Claimant may not be the zero address (issue #586) ──────────────────────────
 
 /// The all-zero Stellar account address has no private key, so a claim
@@ -1749,8 +1828,7 @@ fn test_zero_address_cannot_file_claim() {
         "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
     ));
 
-    ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .submit_claim(&zero, &1u128);
+    ClaimsProcessorClient::new(&w.env, &w.claims_id).submit_claim(&zero, &1u128);
 }
 
 /// The batch entry point must not be a way around the zero-address guard.
@@ -1770,15 +1848,18 @@ fn test_zero_address_cannot_file_claim_through_batch() {
 /// admin address, not to "whoever holds the policy".
 #[test]
 fn test_non_admin_policyholder_still_files_claim() {
-    let w      = deploy();
-    let pid    = create_crop_product(&w);
-    let buyer  = Address::generate(&w.env);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
-    assert_eq!(cp.process_claim(&w.keeper, &claim_id, &None), ClaimResult::Paid);
+    assert_eq!(
+        cp.process_claim(&w.keeper, &claim_id, &None),
+        ClaimResult::Paid
+    );
 }
 
 #[test]
@@ -1787,7 +1868,7 @@ fn test_payout_delay_within_bounds() {
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let delay: u64 = 365 * 24 * 60 * 60; // Exact max
     cp.set_payout_delay(&w.admin, &delay);
-    assert_eq!(cp.get_payout_delay(), delay as u64);
+    assert_eq!(cp.get_payout_delay(), delay);
 }
 
 #[test]
@@ -1901,8 +1982,7 @@ fn dispute_window_defaults_to_seven_days_and_accepts_valid_updates() {
 #[should_panic(expected = "Error(Contract, #35)")]
 fn dispute_window_cannot_be_zero() {
     let w = deploy();
-    ClaimsProcessorClient::new(&w.env, &w.claims_id)
-        .set_dispute_window(&w.admin, &0u64);
+    ClaimsProcessorClient::new(&w.env, &w.claims_id).set_dispute_window(&w.admin, &0u64);
 }
 
 /// Issue #645: `schedule_installments` must reject a zero or negative
@@ -1910,13 +1990,13 @@ fn dispute_window_cannot_be_zero() {
 #[test]
 #[should_panic(expected = "Error(Contract, #33)")]
 fn schedule_installments_rejects_negative_amount() {
-    let w       = deploy();
-    let pid     = create_crop_product(&w);
-    let buyer   = Address::generate(&w.env);
-    let pol_id  = buy_crop_policy(&w, &buyer, pid);
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
+    let pol_id = buy_crop_policy(&w, &buyer, pid);
     submit_rainfall(&w, 30_000_000); // below threshold → payout
 
-    let cp       = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
     cp.process_claim(&w.keeper, &claim_id, &None); // claim is now Paid
 
@@ -2060,15 +2140,23 @@ fn auto_process_expires_policy_after_claim_deadline_window() {
     // At cutoff (non-triggering oracle): policy remains Active (not yet Expired).
     w.env.ledger().set_timestamp(policy.end_time + deadline);
     submit_rainfall(&w, 80_000_000);
-    assert_eq!(cp.auto_process(&w.keeper, &pol_id, &None), ClaimResult::Rejected);
+    assert_eq!(
+        cp.auto_process(&w.keeper, &pol_id, &None),
+        ClaimResult::Rejected
+    );
     assert_eq!(
         pe.get_policy(&pol_id).status,
         parashield_policy_engine::PolicyStatus::Active
     );
 
     // Past cutoff (+ 1 day past auto-process cooldown): policy expires cleanly.
-    w.env.ledger().set_timestamp(policy.end_time + deadline + 86_400);
-    assert_eq!(cp.auto_process(&w.keeper, &pol_id, &None), ClaimResult::Expired);
+    w.env
+        .ledger()
+        .set_timestamp(policy.end_time + deadline + 86_400);
+    assert_eq!(
+        cp.auto_process(&w.keeper, &pol_id, &None),
+        ClaimResult::Expired
+    );
     assert_eq!(
         pe.get_policy(&pol_id).status,
         parashield_policy_engine::PolicyStatus::Expired
@@ -2090,7 +2178,10 @@ fn test_auto_process_first_ever_call_succeeds_without_rate_limiting() {
     // Verify no cooldown is recorded yet
     assert_eq!(
         w.env.as_contract(&w.claims_id, || {
-            w.env.storage().persistent().get::<_, u64>(&StorageKey::AutoProcessLastTime(pol_id))
+            w.env
+                .storage()
+                .persistent()
+                .get::<_, u64>(&StorageKey::AutoProcessLastTime(pol_id))
         }),
         None
     );
@@ -2100,9 +2191,9 @@ fn test_auto_process_first_ever_call_succeeds_without_rate_limiting() {
 }
 
 /// 2. An AlreadyProcessed call leaves the cooldown untouched:
-/// If a settled claim already exists for the policy, calling auto_process returns
-/// AlreadyProcessed but does NOT write AutoProcessLastTime.
-/// Therefore, a subsequent legitimate call right after is not rate-limited.
+///    If a settled claim already exists for the policy, calling auto_process returns
+///    AlreadyProcessed but does NOT write AutoProcessLastTime.
+///    Therefore, a subsequent legitimate call right after is not rate-limited.
 #[test]
 fn test_auto_process_already_processed_leaves_cooldown_untouched() {
     let w = deploy();
@@ -2134,8 +2225,14 @@ fn test_auto_process_already_processed_leaves_cooldown_untouched() {
     };
 
     w.env.as_contract(&w.claims_id, || {
-        w.env.storage().persistent().set(&StorageKey::Claim(claim_id), &settled_claim);
-        w.env.storage().persistent().set(&StorageKey::PolicyClaim(pol_id), &claim_id);
+        w.env
+            .storage()
+            .persistent()
+            .set(&StorageKey::Claim(claim_id), &settled_claim);
+        w.env
+            .storage()
+            .persistent()
+            .set(&StorageKey::PolicyClaim(pol_id), &claim_id);
     });
 
     // Call auto_process on the already-processed policy
@@ -2144,15 +2241,29 @@ fn test_auto_process_already_processed_leaves_cooldown_untouched() {
 
     // Verify AutoProcessLastTime was NOT set for this policy
     let last_time = w.env.as_contract(&w.claims_id, || {
-        w.env.storage().persistent().get::<_, u64>(&StorageKey::AutoProcessLastTime(pol_id))
+        w.env
+            .storage()
+            .persistent()
+            .get::<_, u64>(&StorageKey::AutoProcessLastTime(pol_id))
     });
-    assert_eq!(last_time, None, "AutoProcessLastTime must remain untouched when AlreadyProcessed is returned");
+    assert_eq!(
+        last_time, None,
+        "AutoProcessLastTime must remain untouched when AlreadyProcessed is returned"
+    );
 
     // If the claim is reset to Pending, calling auto_process immediately at the exact same ledger timestamp succeeds
     w.env.as_contract(&w.claims_id, || {
-        let mut claim: Claim = w.env.storage().persistent().get(&StorageKey::Claim(claim_id)).unwrap();
+        let mut claim: Claim = w
+            .env
+            .storage()
+            .persistent()
+            .get(&StorageKey::Claim(claim_id))
+            .unwrap();
         claim.status = ClaimStatus::Pending;
-        w.env.storage().persistent().set(&StorageKey::Claim(claim_id), &claim);
+        w.env
+            .storage()
+            .persistent()
+            .set(&StorageKey::Claim(claim_id), &claim);
     });
 
     submit_rainfall(&w, 20_000_000);
@@ -2179,9 +2290,9 @@ fn test_auto_process_immediate_second_call_rejected_with_rate_limit() {
 }
 
 /// 4. Exact cooldown boundary (pin the inclusive / exclusive behavior):
-/// Cooldown is strictly `< last_processed + cooldown_secs`.
-/// At `now == last_processed + cooldown_secs - 1`, it panics with RateLimitExceeded.
-/// At `now == last_processed + cooldown_secs`, the cooldown has elapsed and call is allowed.
+///    Cooldown is strictly `< last_processed + cooldown_secs`.
+///    At `now == last_processed + cooldown_secs - 1`, it panics with RateLimitExceeded.
+///    At `now == last_processed + cooldown_secs`, the cooldown has elapsed and call is allowed.
 #[test]
 fn test_auto_process_exact_cooldown_boundary() {
     let w = deploy();
@@ -2198,7 +2309,10 @@ fn test_auto_process_exact_cooldown_boundary() {
     // Cooldown default is 300 seconds. Boundary: 1000 + 300 = 1300.
     // At t = 1299: still inside cooldown (1299 < 1300) -> fails
     w.env.ledger().set_timestamp(1_299);
-    assert!(cp.try_auto_process(&w.keeper, &pol_id, &None).is_err(), "1 second before cooldown boundary must be rejected");
+    assert!(
+        cp.try_auto_process(&w.keeper, &pol_id, &None).is_err(),
+        "1 second before cooldown boundary must be rejected"
+    );
 
     // At t = 1300: exact boundary (1300 < 1300 is false) -> allowed!
     w.env.ledger().set_timestamp(1_300);
@@ -2208,8 +2322,8 @@ fn test_auto_process_exact_cooldown_boundary() {
 }
 
 /// 5. Regression test for #832: verify that an AlreadyProcessed return leaves
-/// AutoProcessLastTime unset. Under the old buggy ordering where AutoProcessLastTime
-/// was written before the idempotency check, AutoProcessLastTime would have been Some(now).
+///    AutoProcessLastTime unset. Under the old buggy ordering where AutoProcessLastTime
+///    was written before the idempotency check, AutoProcessLastTime would have been Some(now).
 #[test]
 fn test_auto_process_regression_already_processed_does_not_consume_cooldown() {
     let w = deploy();
@@ -2243,8 +2357,14 @@ fn test_auto_process_regression_already_processed_does_not_consume_cooldown() {
     };
 
     w.env.as_contract(&w.claims_id, || {
-        w.env.storage().persistent().set(&StorageKey::Claim(claim_id), &rejected_claim);
-        w.env.storage().persistent().set(&StorageKey::PolicyClaim(pol_id), &claim_id);
+        w.env
+            .storage()
+            .persistent()
+            .set(&StorageKey::Claim(claim_id), &rejected_claim);
+        w.env
+            .storage()
+            .persistent()
+            .set(&StorageKey::PolicyClaim(pol_id), &claim_id);
     });
 
     let res = cp.auto_process(&w.keeper, &pol_id, &None);
@@ -2253,9 +2373,15 @@ fn test_auto_process_regression_already_processed_does_not_consume_cooldown() {
     // Critical assertion: AutoProcessLastTime must NOT be set to 5_000.
     // In the old ordering, it was written before checking claim.status != Pending.
     let stored_time = w.env.as_contract(&w.claims_id, || {
-        w.env.storage().persistent().get::<_, u64>(&StorageKey::AutoProcessLastTime(pol_id))
+        w.env
+            .storage()
+            .persistent()
+            .get::<_, u64>(&StorageKey::AutoProcessLastTime(pol_id))
     });
-    assert_eq!(stored_time, None, "Regression: AutoProcessLastTime must not be set on AlreadyProcessed");
+    assert_eq!(
+        stored_time, None,
+        "Regression: AutoProcessLastTime must not be set on AlreadyProcessed"
+    );
 }
 
 // ── batch_auto_process ordering: deterministic tie-break on claim_id ─────────
@@ -2282,7 +2408,10 @@ fn assert_pending_invariant(cp: &ClaimsProcessorClient, claim_id: u128) {
             count += 1;
         }
     }
-    assert!(count <= 1, "PendingClaims must not contain duplicate claim_id");
+    assert!(
+        count <= 1,
+        "PendingClaims must not contain duplicate claim_id"
+    );
     let is_pending = cp.get_claim(&claim_id).status == ClaimStatus::Pending;
     assert_eq!(
         count == 1,
@@ -2348,7 +2477,10 @@ fn test_disputed_claim_not_processed_until_resolved() {
     cp.dispute_claim(&buyer, &claim_id, &symbol_short!("disagree"));
 
     // Disputed claim must not be auto-processed or manually processed while disputed.
-    assert_eq!(cp.process_claim(&w.keeper, &claim_id, &None), ClaimResult::AlreadyProcessed);
+    assert_eq!(
+        cp.process_claim(&w.keeper, &claim_id, &None),
+        ClaimResult::AlreadyProcessed
+    );
     assert_eq!(cp.batch_auto_process(&w.keeper, &10).len(), 0);
     assert_eq!(cp.get_claim(&claim_id).status, ClaimStatus::Disputed);
 

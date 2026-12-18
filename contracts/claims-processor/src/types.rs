@@ -151,7 +151,6 @@ pub struct BatchClaimsProcessed {
     pub count: u32,
 }
 
-
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClaimProcessed {

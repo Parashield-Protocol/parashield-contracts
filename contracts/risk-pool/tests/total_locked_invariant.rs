@@ -32,8 +32,12 @@ fn setup() -> Fixture {
     let policy_engine = Address::generate(&env);
     let claims_processor = Address::generate(&env);
 
-    let usdc = env.register_stellar_asset_contract_v2(admin.clone()).address();
-    let backstop = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let usdc = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let backstop = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
     let pool_id = env.register(RiskPool, ());
     let pool = RiskPoolClient::new(&env, &pool_id);
 
@@ -47,7 +51,12 @@ fn setup() -> Fixture {
         &claims_processor,
     );
 
-    Fixture { env, pool, usdc, claims_processor }
+    Fixture {
+        env,
+        pool,
+        usdc,
+        claims_processor,
+    }
 }
 
 fn deposit(f: &Fixture, amount: i128) {
@@ -67,7 +76,8 @@ fn available_liquidity_tracks_unreleased_locks_through_a_full_sequence() {
     let mut unreleased: i128 = 0;
 
     for (policy_id, amount) in locks {
-        f.pool.lock_for_policy(&f.claims_processor, &policy_id, &amount);
+        f.pool
+            .lock_for_policy(&f.claims_processor, &policy_id, &amount);
         unreleased += amount;
         assert_eq!(f.pool.get_available_liquidity(), deposited - unreleased);
     }
@@ -98,7 +108,7 @@ fn double_release_is_rejected_and_leaves_accounting_unchanged() {
     assert_eq!(after_first, deposited);
 
     let second = f.pool.try_release_for_claim(&f.claims_processor, &7);
-    assert_eq!(second, Err(Ok(Error::AlreadyReleased)));
+    assert_eq!(second, Err(Ok(Error::AlreadyReleased.into())));
     assert_eq!(f.pool.get_available_liquidity(), after_first);
 }
 
@@ -109,7 +119,9 @@ fn lock_beyond_available_capital_is_rejected() {
     deposit(&f, deposited);
 
     f.pool.lock_for_policy(&f.claims_processor, &1, &150_000);
-    let over = f.pool.try_lock_for_policy(&f.claims_processor, &2, &(deposited));
-    assert_eq!(over, Err(Ok(Error::Undercollateralized)));
+    let over = f
+        .pool
+        .try_lock_for_policy(&f.claims_processor, &2, &(deposited));
+    assert_eq!(over, Err(Ok(Error::Undercollateralized.into())));
     assert_eq!(f.pool.get_available_liquidity(), deposited - 150_000);
 }

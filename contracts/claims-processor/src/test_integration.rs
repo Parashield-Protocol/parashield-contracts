@@ -27,33 +27,12 @@ fn weather() -> Symbol {
 
 struct TestEnv {
     env: Env,
-fn guardian_upgrade_requires_unique_approvals_and_can_be_cancelled() {
-    let world = deploy();
-    let client = ClaimsProcessorClient::new(&world.env, &world.claims_id);
-    let guardian_one = Address::generate(&world.env);
-    let guardian_two = Address::generate(&world.env);
-    let guardians = soroban_sdk::vec![&world.env, guardian_one.clone(), guardian_two];
-    client.set_guardians(&world.admin, &guardians, &2);
-
-    let wasm_hash = soroban_sdk::BytesN::from_array(&world.env, &[7u8; 32]);
-    client.upgrade(&world.admin, &wasm_hash, &2);
-    assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 0);
-
-    client.approve_upgrade(&guardian_one, &wasm_hash);
-    assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 1);
-    assert!(client.try_approve_upgrade(&guardian_one, &wasm_hash).is_err());
-
-    client.cancel_pending_upgrade(&world.admin);
-    assert!(client.get_pending_upgrade().is_none());
-}
-
     oracle: Address,
     policy: Address,
     claims: Address,
     admin: Address,
     usdc: Address,
     oracle_node: Address,
-    pool: Address,
 }
 
 fn full_setup() -> TestEnv {
@@ -110,7 +89,6 @@ fn full_setup() -> TestEnv {
         admin,
         usdc: usdc_id,
         oracle_node,
-        pool: pool_id,
     }
 }
 
@@ -137,6 +115,29 @@ fn create_drought_product(te: &TestEnv) -> u128 {
 // ── batch_auto_process tests ──────────────────────────────────────────────────
 
 #[test]
+fn guardian_upgrade_requires_unique_approvals_and_can_be_cancelled() {
+    let world = full_setup();
+    let client = ClaimsProcessorClient::new(&world.env, &world.claims);
+    let guardian_one = Address::generate(&world.env);
+    let guardian_two = Address::generate(&world.env);
+    let guardians = soroban_sdk::vec![&world.env, guardian_one.clone(), guardian_two];
+    client.set_guardians(&world.admin, &guardians, &2);
+
+    let wasm_hash = soroban_sdk::BytesN::from_array(&world.env, &[7u8; 32]);
+    client.upgrade(&world.admin, &wasm_hash, &2);
+    assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 0);
+
+    client.approve_upgrade(&guardian_one, &wasm_hash);
+    assert_eq!(client.get_pending_upgrade().unwrap().approvals.len(), 1);
+    assert!(client
+        .try_approve_upgrade(&guardian_one, &wasm_hash)
+        .is_err());
+
+    client.cancel_pending_upgrade(&world.admin);
+    assert!(client.get_pending_upgrade().is_none());
+}
+
+#[test]
 fn batch_processes_multiple_pending_claims() {
     let te = full_setup();
     let claims_client = ClaimsProcessorClient::new(&te.env, &te.claims);
@@ -149,7 +150,7 @@ fn batch_processes_multiple_pending_claims() {
     oracle_client.submit_data(
         &te.oracle_node,
         &weather(),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&te.env, "kis2606"),
         &30_000_000i128,
         &95u32,
         &te.env.ledger().timestamp(),
@@ -203,7 +204,7 @@ fn batch_skips_non_pending_claims() {
     oracle_client.submit_data(
         &te.oracle_node,
         &weather(),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&te.env, "kis2606"),
         &30_000_000i128,
         &95u32,
         &te.env.ledger().timestamp(),
@@ -249,7 +250,7 @@ fn test_stale_oracle_data_rejected() {
     oracle_client.submit_data(
         &te.oracle_node,
         &weather(),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&te.env, "kis2606"),
         &30_000_000i128,
         &95u32,
         &data_ts,
@@ -315,7 +316,7 @@ fn test_oracle_unavailable_queues_claim_then_retries() {
     oracle_client.submit_data(
         &te.oracle_node,
         &weather(),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&te.env, "kis2606"),
         &30_000_000i128,
         &95u32,
         &te.env.ledger().timestamp(),
@@ -343,7 +344,7 @@ fn test_fresh_oracle_data_accepted() {
     oracle_client.submit_data(
         &te.oracle_node,
         &weather(),
-        &symbol_short!("kis2606"),
+        &soroban_sdk::String::from_str(&te.env, "kis2606"),
         &30_000_000i128,
         &95u32,
         &data_ts,
@@ -402,7 +403,7 @@ fn test_equal_comparison() {
     oracle_client.submit_data(
         &te.oracle_node,
         &weather(),
-        &symbol_short!("flight1"),
+        &soroban_sdk::String::from_str(&te.env, "flight1"),
         &100_000_000i128,
         &95u32,
         &data_ts,

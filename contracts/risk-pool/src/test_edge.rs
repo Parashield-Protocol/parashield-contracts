@@ -221,8 +221,7 @@ fn utilization_rate_large_locked_no_truncation() {
     // The utilization rate is (429,497 * 10,000) / 500,000 = 8589 bps (85.89%)
     let util_rate = pool.get_utilization_rate();
     assert_eq!(
-        util_rate,
-        8589,
+        util_rate, 8589,
         "Utilization rate should be 8589 bps for 85.89% locked"
     );
     let stats = pool.get_stats();

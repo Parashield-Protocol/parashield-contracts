@@ -47,7 +47,9 @@ fn parse_vectors() -> alloc::vec::Vec<PremiumVector> {
     let mut pos = 0usize;
     while let Some(open_rel) = array_slice[pos..].find('{') {
         let open = pos + open_rel;
-        let close_rel = array_slice[open..].find('}').expect("unclosed vector object");
+        let close_rel = array_slice[open..]
+            .find('}')
+            .expect("unclosed vector object");
         let block = &array_slice[open..open + close_rel + 1];
         out.push(PremiumVector {
             coverage_amount: extract_str_or_num(block, "coverage_amount")
@@ -68,7 +70,10 @@ fn parse_vectors() -> alloc::vec::Vec<PremiumVector> {
         });
         pos = open + close_rel + 1;
     }
-    assert!(!out.is_empty(), "docs/premium-vectors.json must define vectors");
+    assert!(
+        !out.is_empty(),
+        "docs/premium-vectors.json must define vectors"
+    );
     out
 }
 
@@ -81,13 +86,16 @@ fn contract_premium_matches_shared_365_day_vectors() {
 
     let admin = Address::generate(&env);
     let oracle = Address::generate(&env);
-    let usdc = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let usdc = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
     let pe_id = env.register(PolicyEngine, ());
     let pe = PolicyEngineClient::new(&env, &pe_id);
     pe.initialize(&admin, &usdc, &oracle);
 
     for (i, v) in vectors.iter().enumerate() {
-        let quoted = pe.calculate_premium(&v.coverage_amount, &v.premium_rate_bps, &v.duration_days);
+        let quoted =
+            pe.calculate_premium(&v.coverage_amount, &v.premium_rate_bps, &v.duration_days);
         assert_eq!(quoted, v.expected_premium);
         assert_ne!(quoted, v.legacy_30d_premium);
 

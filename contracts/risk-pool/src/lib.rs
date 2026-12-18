@@ -18,8 +18,8 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype, contracterror, panic_with_error,
-    token, Address, Env, IntoVal, String, Symbol, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, token, Address, Env,
+    IntoVal, String, Symbol, Vec,
 };
 
 pub mod types;
@@ -40,10 +40,12 @@ trait IReinsurer {
 }
 
 /// Default premium split, in effect until the admin calls `update_premium_split`.
-const DEFAULT_PREMIUM_LP_BPS:       i128 = 8_000;  // 80% of premium to LP pool
-const DEFAULT_PREMIUM_TREAS_BPS:    i128 = 1_000;  // 10% to treasury
-const DEFAULT_PREMIUM_BACKSTOP_BPS: i128 = 1_000;  // 10% to backstop fund
-const _: () = assert!(DEFAULT_PREMIUM_LP_BPS + DEFAULT_PREMIUM_TREAS_BPS + DEFAULT_PREMIUM_BACKSTOP_BPS == 10_000);
+const DEFAULT_PREMIUM_LP_BPS: i128 = 8_000; // 80% of premium to LP pool
+const DEFAULT_PREMIUM_TREAS_BPS: i128 = 1_000; // 10% to treasury
+const DEFAULT_PREMIUM_BACKSTOP_BPS: i128 = 1_000; // 10% to backstop fund
+const _: () = assert!(
+    DEFAULT_PREMIUM_LP_BPS + DEFAULT_PREMIUM_TREAS_BPS + DEFAULT_PREMIUM_BACKSTOP_BPS == 10_000
+);
 
 /// Upper bound on cumulative deposits (7-decimal USDC stroops).
 /// 10^15 stroops == 100,000,000 USDC. Caps total pool size so share value
@@ -98,7 +100,7 @@ const PARAMETER_TIMELOCK_SECONDS: u64 = 2 * 24 * 60 * 60;
 const FEE_UPDATE_COOLDOWN_SECONDS: u64 = 24 * 60 * 60;
 
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
-use parashield_common::{TTL_THRESHOLD, TTL_EXTEND_TO, ADMIN_TRANSFER_TIMELOCK, ZERO_ADDRESS};
+use parashield_common::{ADMIN_TRANSFER_TIMELOCK, TTL_EXTEND_TO, TTL_THRESHOLD, ZERO_ADDRESS};
 
 #[contracttype]
 pub(crate) enum StorageKey {
@@ -202,71 +204,71 @@ pub const MAX_POOL_NAME_LEN: u32 = 32;
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum Error {
-    AlreadyInitialized  = 1,
-    NotInitialized      = 2,
-    Unauthorized        = 3,
-    InsufficientFunds   = 4,
-    ZeroAmount          = 5,
-    PoolNotActive       = 6,
-    NoShares            = 7,
-    AlreadyLocked       = 8,
-    LockNotFound        = 9,
-    AlreadyReleased     = 10,
+    AlreadyInitialized = 1,
+    NotInitialized = 2,
+    Unauthorized = 3,
+    InsufficientFunds = 4,
+    ZeroAmount = 5,
+    PoolNotActive = 6,
+    NoShares = 7,
+    AlreadyLocked = 8,
+    LockNotFound = 9,
+    AlreadyReleased = 10,
     Undercollateralized = 11,
-    PoolCapExceeded     = 12,
-    InvalidToken        = 13,
-    TimelockPending     = 14,
-    TimelockNotReady    = 15,
+    PoolCapExceeded = 12,
+    InvalidToken = 13,
+    TimelockPending = 14,
+    TimelockNotReady = 15,
     NoPendingWithdrawal = 16,
-    InsufficientShares  = 17,
-    DepositTooSmall     = 18,
-    Overflow            = 19,
-    InvalidAddress      = 20,
-    InvalidVersion      = 21,
-    InvalidSplit        = 22,
-    NotGuardian         = 23,
+    InsufficientShares = 17,
+    DepositTooSmall = 18,
+    Overflow = 19,
+    InvalidAddress = 20,
+    InvalidVersion = 21,
+    InvalidSplit = 22,
+    NotGuardian = 23,
     AlreadyApprovedAction = 24,
-    NoPendingUpgrade    = 25,
-    InvalidThreshold    = 26,
-    ParameterChangePending    = 27,
-    NoPendingParameterChange  = 28,
-    ParameterChangeNotReady   = 29,
-    AdminTimelockNotExpired   = 30,
-    UtilizationCapExceeded    = 31,
-    InvalidCapacity           = 32,
-    ExitAlreadyQueued         = 33,
-    NoExitRequest             = 34,
-    ExitDelayNotElapsed       = 35,
-    ReinsuranceNotConfigured  = 36,
-    InvalidReinsuranceConfig  = 37,
-    InvalidParameter          = 38,
-    InvalidFeeTier            = 39,
+    NoPendingUpgrade = 25,
+    InvalidThreshold = 26,
+    ParameterChangePending = 27,
+    NoPendingParameterChange = 28,
+    ParameterChangeNotReady = 29,
+    AdminTimelockNotExpired = 30,
+    UtilizationCapExceeded = 31,
+    InvalidCapacity = 32,
+    ExitAlreadyQueued = 33,
+    NoExitRequest = 34,
+    ExitDelayNotElapsed = 35,
+    ReinsuranceNotConfigured = 36,
+    InvalidReinsuranceConfig = 37,
+    InvalidParameter = 38,
+    InvalidFeeTier = 39,
     /// An admin transfer was proposed while another transfer is still
     /// pending, which would reset the transfer timelock (issue #457).
-    AdminTransferPending      = 40,
+    AdminTransferPending = 40,
     /// The pool category `Symbol` is empty (issue #520).
-    InvalidCategory           = 41,
+    InvalidCategory = 41,
     /// The deposit amount is not a multiple of the minimum deposit unit (issue #524).
-    InvalidAmount             = 42,
+    InvalidAmount = 42,
     /// A provider already holds an LP NFT, so a second one must not be minted.
-    ProviderAlreadyHasNft     = 43,
+    ProviderAlreadyHasNft = 43,
     /// The contract admin tried to become an LP, either by depositing or by
     /// being the receiving side of a position transfer. The admin sets the
     /// pool's risk parameters and can authorise emergency withdrawals, so it
     /// must not also be exposed to them (issue #568).
-    AdminCannotBeLp           = 44,
+    AdminCannotBeLp = 44,
     /// Delay exceeds the maximum allowed exit delay (issue #562)
-    ExitDelayTooLong          = 45,
+    ExitDelayTooLong = 45,
     /// No liquid capital remains for a withdrawal.
-    PoolDrained               = 46,
+    PoolDrained = 46,
     /// Reentrant call detected and blocked by reentrancy guard.
-    Reentrancy                = 47,
+    Reentrancy = 47,
     /// Pool name exceeds maximum allowable length or is empty (issue #748).
-    NameTooLong               = 48,
+    NameTooLong = 48,
     /// Issue #774: admin cannot shrink the guardian set via `set_guardians`.
-    GuardianRemoveBlocked     = 49,
+    GuardianRemoveBlocked = 49,
     /// Issue #774: removal would drop the committee below MIN_GUARDIANS.
-    MinGuardiansUnmet         = 50,
+    MinGuardiansUnmet = 50,
 }
 
 /// RAII Reentrancy Guard that sets transient/instance lock on entry and cleans up on drop.
@@ -277,14 +279,19 @@ impl ReentrancyGuard {
         if env.storage().instance().has(&StorageKey::ReentrancyGuard) {
             panic_with_error!(env, Error::Reentrancy);
         }
-        env.storage().instance().set(&StorageKey::ReentrancyGuard, &true);
+        env.storage()
+            .instance()
+            .set(&StorageKey::ReentrancyGuard, &true);
         Self(env.clone())
     }
 }
 
 impl Drop for ReentrancyGuard {
     fn drop(&mut self) {
-        self.0.storage().instance().remove(&StorageKey::ReentrancyGuard);
+        self.0
+            .storage()
+            .instance()
+            .remove(&StorageKey::ReentrancyGuard);
     }
 }
 
@@ -293,7 +300,6 @@ pub struct RiskPool;
 
 #[contractimpl]
 impl RiskPool {
-
     /// One-time initialisation. Sets up the USDC token, treasury, backstop, and linked
     /// protocol contracts. `category` is the coverage category this pool serves (e.g.
     /// `"weather"`) and must be non-empty, otherwise `InvalidCategory` is raised.
@@ -318,7 +324,7 @@ impl RiskPool {
         }
         // Address validation is deferred to require_auth() calls which
         // verify the address on the Soroban network layer.
-        
+
         Self::require_not_zero_address(&env, &admin);
         let admin_str = admin.to_string();
 
@@ -367,33 +373,61 @@ impl RiskPool {
         }
 
         admin.require_auth();
-        env.storage().instance().set(&StorageKey::Initialized,          &true);
-        env.storage().instance().set(&StorageKey::Admin,                &admin);
-        env.storage().instance().set(&StorageKey::UsdcToken,            &usdc_token);
-        env.storage().instance().set(&StorageKey::Treasury,             &treasury);
-        env.storage().instance().set(&StorageKey::Backstop,             &backstop);
-        env.storage().instance().set(&StorageKey::Category,             &category);
-        env.storage().instance().set(&StorageKey::PolicyEngine,         &policy_engine);
-        env.storage().instance().set(&StorageKey::ClaimsProcessor,      &claims_processor);
-        env.storage().instance().set(&StorageKey::TotalDeposited,       &0i128);
-        env.storage().instance().set(&StorageKey::TotalLocked,          &0i128);
-        env.storage().instance().set(&StorageKey::TotalShares,          &0i128);
-        env.storage().instance().set(&StorageKey::AccumulatedPremium,   &0i128);
-        env.storage().instance().set(&StorageKey::AccumulatedBackstop,  &0i128);
-        env.storage().instance().set(&StorageKey::AccumulatedPerShare,   &0i128);
-        env.storage().instance().set(&StorageKey::Status,               &PoolStatus::Active);
-        env.storage().instance().set(&StorageKey::LpCount,              &0u32);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Initialized, &true);
+        env.storage().instance().set(&StorageKey::Admin, &admin);
+        env.storage()
+            .instance()
+            .set(&StorageKey::UsdcToken, &usdc_token);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Treasury, &treasury);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Backstop, &backstop);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Category, &category);
+        env.storage()
+            .instance()
+            .set(&StorageKey::PolicyEngine, &policy_engine);
+        env.storage()
+            .instance()
+            .set(&StorageKey::ClaimsProcessor, &claims_processor);
+        env.storage()
+            .instance()
+            .set(&StorageKey::TotalDeposited, &0i128);
+        env.storage()
+            .instance()
+            .set(&StorageKey::TotalLocked, &0i128);
+        env.storage()
+            .instance()
+            .set(&StorageKey::TotalShares, &0i128);
+        env.storage()
+            .instance()
+            .set(&StorageKey::AccumulatedPremium, &0i128);
+        env.storage()
+            .instance()
+            .set(&StorageKey::AccumulatedBackstop, &0i128);
+        env.storage()
+            .instance()
+            .set(&StorageKey::AccumulatedPerShare, &0i128);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Status, &PoolStatus::Active);
+        env.storage().instance().set(&StorageKey::LpCount, &0u32);
         // PendingAdmin is absent until propose_new_admin is called; no init needed.
 
         env.events().publish(
             (Symbol::new(&env, "initialized"),),
             Initialized {
-                admin:            admin.clone(),
-                usdc_token:       usdc_token.clone(),
-                treasury:         treasury.clone(),
-                backstop:         backstop.clone(),
-                category:         category.clone(),
-                policy_engine:    policy_engine.clone(),
+                admin: admin.clone(),
+                usdc_token: usdc_token.clone(),
+                treasury: treasury.clone(),
+                backstop: backstop.clone(),
+                category: category.clone(),
+                policy_engine: policy_engine.clone(),
                 claims_processor: claims_processor.clone(),
             },
         );
@@ -423,7 +457,9 @@ impl RiskPool {
         min_shares: i128,
         compound_enabled: bool,
     ) -> i128 {
-        let usdc: Address = env.storage().instance()
+        let usdc: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::UsdcToken)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
         if deposit_token != usdc {
@@ -449,21 +485,34 @@ impl RiskPool {
 
         provider.require_auth();
         Self::require_not_admin(&env, &provider);
-        if amount <= 0 { panic_with_error!(&env, Error::ZeroAmount); }
-        if amount < MIN_DEPOSIT { panic_with_error!(&env, Error::DepositTooSmall); }
-        if amount % MIN_DEPOSIT != 0 { panic_with_error!(&env, Error::InvalidAmount); }
+        if amount <= 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
+        if amount < MIN_DEPOSIT {
+            panic_with_error!(&env, Error::DepositTooSmall);
+        }
+        if amount % MIN_DEPOSIT != 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
         Self::assert_active(&env);
         Self::sweep_expired_exits(&env, MAX_AUTO_EXIT_SCAN, Some(&provider));
 
-        let total_deposited: i128 = env.storage().instance()
-            .get(&StorageKey::TotalDeposited).unwrap_or(0);
-        let total_shares: i128 = env.storage().instance()
-            .get(&StorageKey::TotalShares).unwrap_or(0);
+        let total_deposited: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalDeposited)
+            .unwrap_or(0);
+        let total_shares: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalShares)
+            .unwrap_or(0);
 
         // SECURITY FIX: Check for overflow before adding to total_deposited.
         // Large deposits could cause arithmetic overflow and corrupt pool state.
         // Validate using checked_add before proceeding with any state changes.
-        let new_total_deposited = total_deposited.checked_add(amount)
+        let new_total_deposited = total_deposited
+            .checked_add(amount)
             .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
 
         // SECURITY FIX: Enforce the configured pool size cap before accepting new liquidity.
@@ -473,7 +522,7 @@ impl RiskPool {
         if new_total_deposited > capacity.max_total_deposited {
             panic_with_error!(&env, Error::PoolCapExceeded);
         }
-        
+
         let (new_shares, burn_shares) =
             Self::compute_deposit_shares(&env, amount, total_deposited, total_shares);
 
@@ -491,7 +540,11 @@ impl RiskPool {
             panic_with_error!(&env, Error::InsufficientShares);
         }
 
-        let usdc: Address = env.storage().instance().get(&StorageKey::UsdcToken).unwrap();
+        let usdc: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::UsdcToken)
+            .unwrap();
         let token_client = token::Client::new(&env, &usdc);
         let this_pool = env.current_contract_address();
         let balance_before = token_client.balance(&this_pool);
@@ -524,12 +577,21 @@ impl RiskPool {
         let position: LpPosition = match env.storage().persistent().get::<_, LpPosition>(&lp_key) {
             Some(mut pos) => {
                 pending_yield = Self::settle_yield(&env, &mut pos);
-                pos.deposited = pos.deposited.checked_add(amount)
+                pos.deposited = pos
+                    .deposited
+                    .checked_add(amount)
                     .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
-                pos.shares = pos.shares.checked_add(new_shares)
+                pos.shares = pos
+                    .shares
+                    .checked_add(new_shares)
                     .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
-                let acc_per_share: i128 = env.storage().instance().get(&StorageKey::AccumulatedPerShare).unwrap_or(0);
-                pos.yield_debt = acc_per_share.checked_mul(pos.shares)
+                let acc_per_share: i128 = env
+                    .storage()
+                    .instance()
+                    .get(&StorageKey::AccumulatedPerShare)
+                    .unwrap_or(0);
+                pos.yield_debt = acc_per_share
+                    .checked_mul(pos.shares)
                     .and_then(|v| v.checked_div(1_000_000_000_000))
                     .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
                 pos.compound_enabled = compound_enabled;
@@ -537,38 +599,53 @@ impl RiskPool {
             }
             None => {
                 is_new_lp = true;
-                let count: u32 = env.storage().instance()
-                    .get(&StorageKey::LpCount).unwrap_or(0);
+                let count: u32 = env
+                    .storage()
+                    .instance()
+                    .get(&StorageKey::LpCount)
+                    .unwrap_or(0);
                 let lp_address_key = StorageKey::LpAddress(count);
                 env.storage().persistent().set(&lp_address_key, &provider);
                 Self::extend_to_max(&env, &lp_address_key);
-                env.storage().instance().set(&StorageKey::LpCount, &(count + 1));
-                let acc_per_share: i128 = env.storage().instance().get(&StorageKey::AccumulatedPerShare).unwrap_or(0);
-                let yield_debt = acc_per_share.checked_mul(new_shares)
+                env.storage()
+                    .instance()
+                    .set(&StorageKey::LpCount, &(count + 1));
+                let acc_per_share: i128 = env
+                    .storage()
+                    .instance()
+                    .get(&StorageKey::AccumulatedPerShare)
+                    .unwrap_or(0);
+                let yield_debt = acc_per_share
+                    .checked_mul(new_shares)
                     .and_then(|v| v.checked_div(1_000_000_000_000))
                     .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
                 LpPosition {
-                    provider:         provider.clone(),
-                    deposited:        amount,
-                    shares:           new_shares,
-                    yield_claimed:    0,
+                    provider: provider.clone(),
+                    deposited: amount,
+                    shares: new_shares,
+                    yield_claimed: 0,
                     yield_debt,
-                    deposited_at:     now,
+                    deposited_at: now,
                     last_yield_claim: now,
                     compound_enabled,
                     insurance_enabled: false,
-                    insurance_paid:    0,
+                    insurance_paid: 0,
                 }
             }
         };
         env.storage().persistent().set(&lp_key, &position);
         Self::extend_to_max(&env, &lp_key);
         // Use the pre-validated new_total_deposited calculated earlier
-        let new_total_shares = total_shares.checked_add(new_shares)
+        let new_total_shares = total_shares
+            .checked_add(new_shares)
             .and_then(|s| s.checked_add(burn_shares))
             .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
-        env.storage().instance().set(&StorageKey::TotalDeposited, &new_total_deposited);
-        env.storage().instance().set(&StorageKey::TotalShares, &new_total_shares);
+        env.storage()
+            .instance()
+            .set(&StorageKey::TotalDeposited, &new_total_deposited);
+        env.storage()
+            .instance()
+            .set(&StorageKey::TotalShares, &new_total_shares);
 
         env.events().publish(
             (Symbol::new(&env, "liquidity_deposited"),),
@@ -672,24 +749,46 @@ impl RiskPool {
     /// frame that is already authorized, which the host rejects outright.
     fn withdraw_inner(env: Env, provider: Address, shares: i128) -> i128 {
         // Guard: check for zero or negative shares input
-        if shares <= 0 { panic_with_error!(&env, Error::ZeroAmount); }
+        if shares <= 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
         Self::assert_withdrawable(&env);
 
         let lp_key = StorageKey::LpPosition(provider.clone());
-        let mut position: LpPosition = env.storage().persistent()
+        let mut position: LpPosition = env
+            .storage()
+            .persistent()
             .get(&lp_key)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NoShares));
-        if position.shares < shares { panic_with_error!(&env, Error::InsufficientFunds); }
+        if position.shares < shares {
+            panic_with_error!(&env, Error::InsufficientFunds);
+        }
 
-        let total_deposited: i128 = env.storage().instance().get(&StorageKey::TotalDeposited).unwrap_or(0);
-        let total_shares: i128    = env.storage().instance().get(&StorageKey::TotalShares).unwrap_or(0);
-        let total_locked: i128    = env.storage().instance().get(&StorageKey::TotalLocked).unwrap_or(0);
+        let total_deposited: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalDeposited)
+            .unwrap_or(0);
+        let total_shares: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalShares)
+            .unwrap_or(0);
+        let total_locked: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalLocked)
+            .unwrap_or(0);
 
         // Guard: prevent division by zero if total_shares == 0
-        if total_shares == 0 { panic_with_error!(&env, Error::NoShares); }
+        if total_shares == 0 {
+            panic_with_error!(&env, Error::NoShares);
+        }
 
         let available_liquidity = total_deposited.saturating_sub(total_locked);
-        if available_liquidity <= 0 { panic_with_error!(&env, Error::PoolDrained); }
+        if available_liquidity <= 0 {
+            panic_with_error!(&env, Error::PoolDrained);
+        }
         // Issue #621: shares * total_deposited / total_shares truncates
         // toward zero; if the pool has absorbed losses total_deposited
         // may be tiny relative to total_shares and a small redemption
@@ -703,11 +802,16 @@ impl RiskPool {
         // AMM behavior — the pool always rounds in its own favour. The dust is not
         // explicitly tracked; it is instead absorbed into `total_deposited` through
         // the subtraction below, which keeps the invariant consistent.
-        let amount = shares.checked_mul(total_deposited)
+        let amount = shares
+            .checked_mul(total_deposited)
             .and_then(|v| v.checked_div(total_shares))
             .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
-        if amount == 0 { panic_with_error!(&env, Error::ZeroAmount); }
-        if amount > available_liquidity { panic_with_error!(&env, Error::Undercollateralized); }
+        if amount == 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
+        if amount > available_liquidity {
+            panic_with_error!(&env, Error::Undercollateralized);
+        }
 
         // Issue #725: Update cumulative premium per share and settle yield during withdrawal
         let pending_yield = Self::settle_yield(&env, &mut position);
@@ -717,13 +821,22 @@ impl RiskPool {
             .get(&StorageKey::AccumulatedPerShare)
             .unwrap_or(0);
         position.deposited = position.deposited.saturating_sub(amount);
-        position.shares   -= shares;
+        position.shares -= shares;
         position.yield_debt = (acc_per_share * position.shares) / 1_000_000_000_000;
-        env.storage().instance().set(&StorageKey::AccumulatedPerShare, &acc_per_share);
+        env.storage()
+            .instance()
+            .set(&StorageKey::AccumulatedPerShare, &acc_per_share);
         env.storage().persistent().set(&lp_key, &position);
         Self::extend_to_max(&env, &lp_key);
-        env.storage().instance().set(&StorageKey::TotalDeposited, &total_deposited.checked_sub(amount).unwrap_or_else(|| panic_with_error!(&env, Error::Overflow)));
-        env.storage().instance().set(&StorageKey::TotalShares,    &(total_shares - shares));
+        env.storage().instance().set(
+            &StorageKey::TotalDeposited,
+            &total_deposited
+                .checked_sub(amount)
+                .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow)),
+        );
+        env.storage()
+            .instance()
+            .set(&StorageKey::TotalShares, &(total_shares - shares));
 
         // Update LP NFT after withdrawal
         Self::update_lp_nft(&env, &provider, &position);
@@ -739,8 +852,12 @@ impl RiskPool {
 
         // All withdrawal state is persisted before either external transfer
         // runs: the principal amount, then any yield owed (checks-effects-interactions).
-        let usdc: Address = env.storage().instance().get(&StorageKey::UsdcToken).unwrap();
-        
+        let usdc: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::UsdcToken)
+            .unwrap();
+
         // SECURITY FIX: Check the contract's actual USDC balance before attempting transfer
         // to ensure the withdrawal won't fail due to insufficient token balance.
         let usdc_client = token::Client::new(&env, &usdc);
@@ -748,7 +865,7 @@ impl RiskPool {
         if contract_balance < amount {
             panic_with_error!(&env, Error::InsufficientFunds);
         }
-        
+
         usdc_client.transfer(&env.current_contract_address(), &provider, &amount);
         Self::pay_out_yield(&env, &provider, pending_yield);
 
@@ -880,13 +997,19 @@ impl RiskPool {
     pub fn transfer_position(env: Env, from: Address, to: Address, shares: i128) -> i128 {
         let _guard = ReentrancyGuard::enter(&env);
         from.require_auth();
-        if shares <= 0 { panic_with_error!(&env, Error::ZeroAmount); }
-        if from == to { panic_with_error!(&env, Error::InvalidAddress); }
+        if shares <= 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
+        if from == to {
+            panic_with_error!(&env, Error::InvalidAddress);
+        }
         Self::require_not_admin(&env, &to);
         Self::assert_active(&env);
 
         let from_key = StorageKey::LpPosition(from.clone());
-        let mut from_pos: LpPosition = env.storage().persistent()
+        let mut from_pos: LpPosition = env
+            .storage()
+            .persistent()
             .get(&from_key)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NoShares));
 
@@ -898,15 +1021,22 @@ impl RiskPool {
         // from_pos.deposited has been eroded by losses while shares stayed
         // constant.  A zero-amount transfer burns the shares without moving
         // any capital, so reject it explicitly.
-        let amount = shares.checked_mul(from_pos.deposited)
+        let amount = shares
+            .checked_mul(from_pos.deposited)
             .and_then(|v| v.checked_div(from_pos.shares))
             .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
-        if amount == 0 { panic_with_error!(&env, Error::ZeroAmount); }
+        if amount == 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
 
         let pending_yield_from = Self::settle_yield(&env, &mut from_pos);
         from_pos.deposited = from_pos.deposited.saturating_sub(amount);
         from_pos.shares -= shares;
-        let acc_per_share: i128 = env.storage().instance().get(&StorageKey::AccumulatedPerShare).unwrap_or(0);
+        let acc_per_share: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::AccumulatedPerShare)
+            .unwrap_or(0);
         from_pos.yield_debt = (acc_per_share * from_pos.shares) / 1_000_000_000_000;
         env.storage().persistent().set(&from_key, &from_pos);
         Self::extend_to_max(&env, &from_key);
@@ -930,12 +1060,17 @@ impl RiskPool {
             }
             None => {
                 is_new_lp = true;
-                let count: u32 = env.storage().instance()
-                    .get(&StorageKey::LpCount).unwrap_or(0);
+                let count: u32 = env
+                    .storage()
+                    .instance()
+                    .get(&StorageKey::LpCount)
+                    .unwrap_or(0);
                 let lp_address_key = StorageKey::LpAddress(count);
                 env.storage().persistent().set(&lp_address_key, &to);
                 Self::extend_to_max(&env, &lp_address_key);
-                env.storage().instance().set(&StorageKey::LpCount, &(count + 1));
+                env.storage()
+                    .instance()
+                    .set(&StorageKey::LpCount, &(count + 1));
                 let pos = LpPosition {
                     provider: to.clone(),
                     deposited: amount,
@@ -976,7 +1111,6 @@ impl RiskPool {
 
     // ── Premium and yield ─────────────────────────────────────────────────────
 
-
     /// Pull `amount` USDC from `caller` and split it among LPs, treasury, and backstop
     /// according to the protocol fee schedule. No-op if `amount` is zero or negative.
     ///
@@ -991,46 +1125,77 @@ impl RiskPool {
         // guarded pool operation while premium distribution is in progress.
         let _guard = ReentrancyGuard::enter(&env);
         caller.require_auth();
-        if amount <= 0 { return; }
-        let usdc: Address = env.storage().instance().get(&StorageKey::UsdcToken).unwrap();
-        token::Client::new(&env, &usdc)
-            .transfer(&caller, &env.current_contract_address(), &amount);
+        if amount <= 0 {
+            return;
+        }
+        let usdc: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::UsdcToken)
+            .unwrap();
+        token::Client::new(&env, &usdc).transfer(&caller, &env.current_contract_address(), &amount);
 
         let (lp_bps, treas_bps, _backstop_bps) = Self::get_premium_split_bps(&env);
-        let lp_share    = amount * lp_bps    / 10_000;
+        let lp_share = amount * lp_bps / 10_000;
         let treas_share = amount * treas_bps / 10_000;
         // Issue #787: absorb integer-division rounding into backstop_share so
         // lp_share + treas_share + backstop_share == amount exactly.
         let backstop_share = amount - lp_share - treas_share;
 
         // CEI: update state before outgoing external token transfers
-        let acc: i128 = env.storage().instance()
-            .get(&StorageKey::AccumulatedPremium).unwrap_or(0);
-        env.storage().instance().set(&StorageKey::AccumulatedPremium, &(acc + lp_share));
+        let acc: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::AccumulatedPremium)
+            .unwrap_or(0);
+        env.storage()
+            .instance()
+            .set(&StorageKey::AccumulatedPremium, &(acc + lp_share));
 
-        let total_shares: i128 = env.storage().instance()
-            .get(&StorageKey::TotalShares).unwrap_or(0);
+        let total_shares: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalShares)
+            .unwrap_or(0);
         if total_shares > 0 {
-            let acc_per_share: i128 = env.storage().instance()
-                .get(&StorageKey::AccumulatedPerShare).unwrap_or(0);
+            let acc_per_share: i128 = env
+                .storage()
+                .instance()
+                .get(&StorageKey::AccumulatedPerShare)
+                .unwrap_or(0);
             let increment = lp_share
                 .checked_mul(1_000_000_000_000)
                 .and_then(|v| v.checked_div(total_shares))
                 .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
-            env.storage().instance().set(&StorageKey::AccumulatedPerShare, &(acc_per_share + increment));
+            env.storage().instance().set(
+                &StorageKey::AccumulatedPerShare,
+                &(acc_per_share + increment),
+            );
         }
 
-        let acc_backstop: i128 = env.storage().instance()
-            .get(&StorageKey::AccumulatedBackstop).unwrap_or(0);
-        env.storage().instance().set(&StorageKey::AccumulatedBackstop, &(acc_backstop + backstop_share));
+        let acc_backstop: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::AccumulatedBackstop)
+            .unwrap_or(0);
+        env.storage().instance().set(
+            &StorageKey::AccumulatedBackstop,
+            &(acc_backstop + backstop_share),
+        );
 
         let treasury: Address = env.storage().instance().get(&StorageKey::Treasury).unwrap();
-        token::Client::new(&env, &usdc)
-            .transfer(&env.current_contract_address(), &treasury, &treas_share);
+        token::Client::new(&env, &usdc).transfer(
+            &env.current_contract_address(),
+            &treasury,
+            &treas_share,
+        );
 
         let backstop: Address = env.storage().instance().get(&StorageKey::Backstop).unwrap();
-        token::Client::new(&env, &usdc)
-            .transfer(&env.current_contract_address(), &backstop, &backstop_share);
+        token::Client::new(&env, &usdc).transfer(
+            &env.current_contract_address(),
+            &backstop,
+            &backstop_share,
+        );
 
         env.events().publish(
             (Symbol::new(&env, "premium_distributed"),),
@@ -1048,14 +1213,26 @@ impl RiskPool {
     pub fn send_premium_to_treasury(env: Env, caller: Address, amount: i128) {
         let _guard = ReentrancyGuard::enter(&env);
         Self::require_admin(&env, &caller);
-        if amount <= 0 { panic_with_error!(&env, Error::ZeroAmount); }
-        let usdc: Address = env.storage().instance().get(&StorageKey::UsdcToken).unwrap();
+        if amount <= 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
+        let usdc: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::UsdcToken)
+            .unwrap();
         let treasury: Address = env.storage().instance().get(&StorageKey::Treasury).unwrap();
-        token::Client::new(&env, &usdc)
-            .transfer(&env.current_contract_address(), &treasury, &amount);
+        token::Client::new(&env, &usdc).transfer(
+            &env.current_contract_address(),
+            &treasury,
+            &amount,
+        );
         env.events().publish(
             (Symbol::new(&env, "treasury_funded"),),
-            TreasuryFunded { amount, recipient: treasury },
+            TreasuryFunded {
+                amount,
+                recipient: treasury,
+            },
         );
     }
 
@@ -1064,20 +1241,34 @@ impl RiskPool {
     pub fn send_premium_to_backstop(env: Env, caller: Address, amount: i128) {
         let _guard = ReentrancyGuard::enter(&env);
         Self::require_admin(&env, &caller);
-        if amount <= 0 { panic_with_error!(&env, Error::ZeroAmount); }
-        let usdc: Address = env.storage().instance().get(&StorageKey::UsdcToken).unwrap();
+        if amount <= 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
+        let usdc: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::UsdcToken)
+            .unwrap();
         let backstop: Address = env.storage().instance().get(&StorageKey::Backstop).unwrap();
-        token::Client::new(&env, &usdc)
-            .transfer(&env.current_contract_address(), &backstop, &amount);
+        token::Client::new(&env, &usdc).transfer(
+            &env.current_contract_address(),
+            &backstop,
+            &amount,
+        );
         env.events().publish(
             (Symbol::new(&env, "backstop_funded"),),
-            BackstopFunded { amount, recipient: backstop },
+            BackstopFunded {
+                amount,
+                recipient: backstop,
+            },
         );
     }
 
     /// Returns the configured backstop address.
     pub fn get_backstop(env: Env) -> Address {
-        env.storage().instance().get(&StorageKey::Backstop)
+        env.storage()
+            .instance()
+            .get(&StorageKey::Backstop)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized))
     }
 
@@ -1087,7 +1278,9 @@ impl RiskPool {
         let _guard = ReentrancyGuard::enter(&env);
         provider.require_auth();
         let lp_key = StorageKey::LpPosition(provider.clone());
-        let mut position: LpPosition = env.storage().persistent()
+        let mut position: LpPosition = env
+            .storage()
+            .persistent()
             .get(&lp_key)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NoShares));
 
@@ -1185,9 +1378,7 @@ impl RiskPool {
         let utilization_bps = Self::utilization_bps(total_locked, total_deposited);
 
         // What may still be underwritten before the utilization cap binds.
-        let max_lockable = total_deposited
-            .saturating_mul(cap.max_utilization_bps as i128)
-            / 10_000;
+        let max_lockable = total_deposited.saturating_mul(cap.max_utilization_bps as i128) / 10_000;
 
         CapacityStatus {
             total_deposited,
@@ -1311,9 +1502,10 @@ impl RiskPool {
         // Bump the pool-wide queued counter by the increment only. On a
         // fresh request the increment equals the total; on a top-up it
         // equals just the newly queued portion.
-        env.storage()
-            .instance()
-            .set(&StorageKey::QueuedExitShares, &queued.saturating_add(shares));
+        env.storage().instance().set(
+            &StorageKey::QueuedExitShares,
+            &queued.saturating_add(shares),
+        );
 
         env.events().publish(
             (Symbol::new(&env, "exit_requested"),),
@@ -1462,12 +1654,24 @@ impl RiskPool {
         Self::require_protocol_caller(&env, &caller);
         Self::assert_active(&env);
         // Guard: check for zero or negative lock amount input
-        if amount <= 0 { panic_with_error!(&env, Error::ZeroAmount); }
+        if amount <= 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
 
-        let total_deposited: i128 = env.storage().instance().get(&StorageKey::TotalDeposited).unwrap_or(0);
-        let total_locked: i128    = env.storage().instance().get(&StorageKey::TotalLocked).unwrap_or(0);
+        let total_deposited: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalDeposited)
+            .unwrap_or(0);
+        let total_locked: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalLocked)
+            .unwrap_or(0);
         let available = total_deposited.saturating_sub(total_locked);
-        if available < amount { panic_with_error!(&env, Error::Undercollateralized); }
+        if available < amount {
+            panic_with_error!(&env, Error::Undercollateralized);
+        }
 
         // Enforce the utilization ceiling. `available` alone only asks whether
         // the pool *can* commit the capital; this asks whether it *should* —
@@ -1475,32 +1679,42 @@ impl RiskPool {
         // losses across the policies it already wrote.
         let capacity = Self::capacity(&env);
         if capacity.max_utilization_bps < 10_000 {
-            let max_lockable = total_deposited
-                .saturating_mul(capacity.max_utilization_bps as i128)
-                / 10_000;
+            let max_lockable =
+                total_deposited.saturating_mul(capacity.max_utilization_bps as i128) / 10_000;
             if total_locked.saturating_add(amount) > max_lockable {
                 panic_with_error!(&env, Error::UtilizationCapExceeded);
             }
         }
 
-        if env.storage().persistent().has(&StorageKey::Lock(policy_id)) { panic_with_error!(&env, Error::AlreadyLocked); }
+        if env.storage().persistent().has(&StorageKey::Lock(policy_id)) {
+            panic_with_error!(&env, Error::AlreadyLocked);
+        }
 
         let lock_key = StorageKey::Lock(policy_id);
-        env.storage().persistent().set(&lock_key, &CapitalLock {
-            policy_id,
-            amount,
-            locked_at: env.ledger().timestamp(),
-            released:  false,
-        });
-        env.storage().persistent().extend_ttl(&StorageKey::Lock(policy_id), TTL_THRESHOLD, TTL_EXTEND_TO);
-        env.storage().instance().set(&StorageKey::TotalLocked, &total_locked.checked_add(amount).unwrap_or_else(|| panic_with_error!(&env, Error::Overflow)));
+        env.storage().persistent().set(
+            &lock_key,
+            &CapitalLock {
+                policy_id,
+                amount,
+                locked_at: env.ledger().timestamp(),
+                released: false,
+            },
+        );
+        env.storage().persistent().extend_ttl(
+            &StorageKey::Lock(policy_id),
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
+        );
+        env.storage().instance().set(
+            &StorageKey::TotalLocked,
+            &total_locked
+                .checked_add(amount)
+                .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow)),
+        );
 
         env.events().publish(
             (Symbol::new(&env, "capital_locked"),),
-            CapitalLocked {
-                policy_id,
-                amount,
-            },
+            CapitalLocked { policy_id, amount },
         );
     }
 
@@ -1533,21 +1747,46 @@ impl RiskPool {
         {
             panic_with_error!(&env, Error::AlreadyReleased);
         }
-        let mut lock: CapitalLock = env.storage().persistent()
+        let mut lock: CapitalLock = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Lock(policy_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::LockNotFound));
-        
+
         // Guard: check for zero or negative amount before processing release metrics
-        if lock.amount <= 0 { panic_with_error!(&env, Error::ZeroAmount); }
-        if lock.released { panic_with_error!(&env, Error::AlreadyReleased); }
-        
+        if lock.amount <= 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
+        if lock.released {
+            panic_with_error!(&env, Error::AlreadyReleased);
+        }
+
         lock.released = true;
-        env.storage().persistent().set(&StorageKey::Lock(policy_id), &lock);
-        env.storage().persistent().extend_ttl(&StorageKey::Lock(policy_id), TTL_THRESHOLD, TTL_EXTEND_TO);
-        env.storage().persistent().set(&StorageKey::ClaimRelease(policy_id), &true);
-        env.storage().persistent().extend_ttl(&StorageKey::ClaimRelease(policy_id), TTL_THRESHOLD, TTL_EXTEND_TO);
-        let total_locked: i128 = env.storage().instance().get(&StorageKey::TotalLocked).unwrap_or(0);
-        env.storage().instance().set(&StorageKey::TotalLocked, &(total_locked.saturating_sub(lock.amount)));
+        env.storage()
+            .persistent()
+            .set(&StorageKey::Lock(policy_id), &lock);
+        env.storage().persistent().extend_ttl(
+            &StorageKey::Lock(policy_id),
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
+        );
+        env.storage()
+            .persistent()
+            .set(&StorageKey::ClaimRelease(policy_id), &true);
+        env.storage().persistent().extend_ttl(
+            &StorageKey::ClaimRelease(policy_id),
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
+        );
+        let total_locked: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalLocked)
+            .unwrap_or(0);
+        env.storage().instance().set(
+            &StorageKey::TotalLocked,
+            &(total_locked.saturating_sub(lock.amount)),
+        );
 
         env.events().publish(
             (Symbol::new(&env, "capital_released"),),
@@ -1589,15 +1828,32 @@ impl RiskPool {
         {
             panic_with_error!(&env, Error::AlreadyReleased);
         }
-        let mut lock: CapitalLock = env.storage().persistent()
+        let mut lock: CapitalLock = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Lock(policy_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::LockNotFound));
-        if lock.released { panic_with_error!(&env, Error::AlreadyReleased); }
+        if lock.released {
+            panic_with_error!(&env, Error::AlreadyReleased);
+        }
         lock.released = true;
-        env.storage().persistent().set(&StorageKey::Lock(policy_id), &lock);
-        env.storage().persistent().extend_ttl(&StorageKey::Lock(policy_id), TTL_THRESHOLD, TTL_EXTEND_TO);
-        let total_locked: i128 = env.storage().instance().get(&StorageKey::TotalLocked).unwrap_or(0);
-        env.storage().instance().set(&StorageKey::TotalLocked, &(total_locked.saturating_sub(lock.amount)));
+        env.storage()
+            .persistent()
+            .set(&StorageKey::Lock(policy_id), &lock);
+        env.storage().persistent().extend_ttl(
+            &StorageKey::Lock(policy_id),
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
+        );
+        let total_locked: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalLocked)
+            .unwrap_or(0);
+        env.storage().instance().set(
+            &StorageKey::TotalLocked,
+            &(total_locked.saturating_sub(lock.amount)),
+        );
     }
 
     // ── Reinsurance ──────────────────────────────────────────────────────────
@@ -1621,7 +1877,7 @@ impl RiskPool {
         if attachment_point < 0 || coverage_limit < 0 {
             panic_with_error!(&env, Error::InvalidReinsuranceConfig);
         }
-        
+
         // SECURITY FIX: Validate that the reinsurer contract implements the required
         // IReinsurer interface by attempting to call a test recover with zero amount.
         // This prevents a malicious or buggy contract from being set as the reinsurer
@@ -1639,23 +1895,29 @@ impl RiskPool {
                 test_amount.into_val(&env),
             ],
         );
-        
+
         // If the reinsurer doesn't implement recover() or the call fails,
         // reject the configuration
         if test_result.is_err() {
             panic_with_error!(&env, Error::InvalidReinsuranceConfig);
         }
-        
+
         let config = ReinsuranceConfig {
             reinsurer: reinsurer.clone(),
             attachment_point,
             coverage_limit,
             active: true,
         };
-        env.storage().instance().set(&StorageKey::Reinsurance, &config);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Reinsurance, &config);
         env.events().publish(
             (Symbol::new(&env, "reinsurance_configured"),),
-            ReinsuranceConfigured { reinsurer, attachment_point, coverage_limit },
+            ReinsuranceConfigured {
+                reinsurer,
+                attachment_point,
+                coverage_limit,
+            },
         );
     }
 
@@ -1664,11 +1926,15 @@ impl RiskPool {
     /// `request_reinsurance_recovery` always returns 0.
     pub fn set_reinsurance_active(env: Env, admin: Address, active: bool) {
         Self::require_admin(&env, &admin);
-        let mut config: ReinsuranceConfig = env.storage().instance()
+        let mut config: ReinsuranceConfig = env
+            .storage()
+            .instance()
             .get(&StorageKey::Reinsurance)
             .unwrap_or_else(|| panic_with_error!(&env, Error::ReinsuranceNotConfigured));
         config.active = active;
-        env.storage().instance().set(&StorageKey::Reinsurance, &config);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Reinsurance, &config);
         env.events().publish(
             (Symbol::new(&env, "reinsurance_active_set"),),
             ReinsuranceActiveSet { active },
@@ -1682,24 +1948,44 @@ impl RiskPool {
     pub fn send_premium_to_reinsurer(env: Env, caller: Address, amount: i128) {
         let _guard = ReentrancyGuard::enter(&env);
         Self::require_admin(&env, &caller);
-        if amount <= 0 { panic_with_error!(&env, Error::ZeroAmount); }
-        let config: ReinsuranceConfig = env.storage().instance()
+        if amount <= 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
+        let config: ReinsuranceConfig = env
+            .storage()
+            .instance()
             .get(&StorageKey::Reinsurance)
             .unwrap_or_else(|| panic_with_error!(&env, Error::ReinsuranceNotConfigured));
 
         // CEI: update state before external transfer
-        let paid: i128 = env.storage().instance()
-            .get(&StorageKey::ReinsurancePremiumPaid).unwrap_or(0);
+        let paid: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::ReinsurancePremiumPaid)
+            .unwrap_or(0);
         let total_premium_paid = paid.saturating_add(amount);
-        env.storage().instance().set(&StorageKey::ReinsurancePremiumPaid, &total_premium_paid);
+        env.storage()
+            .instance()
+            .set(&StorageKey::ReinsurancePremiumPaid, &total_premium_paid);
 
-        let usdc: Address = env.storage().instance().get(&StorageKey::UsdcToken).unwrap();
-        token::Client::new(&env, &usdc)
-            .transfer(&env.current_contract_address(), &config.reinsurer, &amount);
+        let usdc: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::UsdcToken)
+            .unwrap();
+        token::Client::new(&env, &usdc).transfer(
+            &env.current_contract_address(),
+            &config.reinsurer,
+            &amount,
+        );
 
         env.events().publish(
             (Symbol::new(&env, "reinsurance_premium_paid"),),
-            ReinsurancePremiumPaid { reinsurer: config.reinsurer, amount, total_premium_paid },
+            ReinsurancePremiumPaid {
+                reinsurer: config.reinsurer,
+                amount,
+                total_premium_paid,
+            },
         );
     }
 
@@ -1728,9 +2014,12 @@ impl RiskPool {
     ) -> i128 {
         let _guard = ReentrancyGuard::enter(&env);
         Self::require_protocol_caller(&env, &caller);
-        if loss_amount <= 0 { return 0; }
+        if loss_amount <= 0 {
+            return 0;
+        }
 
-        let config: ReinsuranceConfig = match env.storage().instance().get(&StorageKey::Reinsurance) {
+        let config: ReinsuranceConfig = match env.storage().instance().get(&StorageKey::Reinsurance)
+        {
             Some(c) => c,
             None => return 0,
         };
@@ -1739,14 +2028,25 @@ impl RiskPool {
         }
 
         let excess = loss_amount - config.attachment_point;
-        let already_recovered: i128 = env.storage().instance()
-            .get(&StorageKey::ReinsuranceRecovered).unwrap_or(0);
-        let coverage_remaining = config.coverage_limit.saturating_sub(already_recovered).max(0);
-        if coverage_remaining <= 0 { return 0; }
+        let already_recovered: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::ReinsuranceRecovered)
+            .unwrap_or(0);
+        let coverage_remaining = config
+            .coverage_limit
+            .saturating_sub(already_recovered)
+            .max(0);
+        if coverage_remaining <= 0 {
+            return 0;
+        }
 
         let requested = excess.min(coverage_remaining);
-        let claim_release: bool = env.storage().persistent()
-            .get(&StorageKey::ClaimRelease(policy_id)).unwrap_or(false);
+        let claim_release: bool = env
+            .storage()
+            .persistent()
+            .get(&StorageKey::ClaimRelease(policy_id))
+            .unwrap_or(false);
         if !claim_release {
             return 0;
         }
@@ -1754,8 +2054,11 @@ impl RiskPool {
             Some(lock) => lock,
             None => return 0,
         };
-        let policy_recovered: i128 = env.storage().persistent()
-            .get(&StorageKey::ReinsurancePolicyRecovered(policy_id)).unwrap_or(0);
+        let policy_recovered: i128 = env
+            .storage()
+            .persistent()
+            .get(&StorageKey::ReinsurancePolicyRecovered(policy_id))
+            .unwrap_or(0);
         let lock_remaining = lock.amount.saturating_sub(policy_recovered).max(0);
         let requested = requested.min(lock_remaining);
         if requested <= 0 {
@@ -1773,18 +2076,31 @@ impl RiskPool {
         if recovered > 0 {
             let policy_total_recovered = policy_recovered.saturating_add(recovered);
             let policy_recovery_key = StorageKey::ReinsurancePolicyRecovered(policy_id);
-            env.storage().persistent().set(&policy_recovery_key, &policy_total_recovered);
-            env.storage().persistent().extend_ttl(&policy_recovery_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+            env.storage()
+                .persistent()
+                .set(&policy_recovery_key, &policy_total_recovered);
+            env.storage().persistent().extend_ttl(
+                &policy_recovery_key,
+                TTL_THRESHOLD,
+                TTL_EXTEND_TO,
+            );
 
-            let total_deposited: i128 = env.storage().instance()
-                .get(&StorageKey::TotalDeposited).unwrap_or(0);
+            let total_deposited: i128 = env
+                .storage()
+                .instance()
+                .get(&StorageKey::TotalDeposited)
+                .unwrap_or(0);
             env.storage().instance().set(
                 &StorageKey::TotalDeposited,
-                &total_deposited.checked_add(recovered).unwrap_or_else(|| panic_with_error!(&env, Error::Overflow)),
+                &total_deposited
+                    .checked_add(recovered)
+                    .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow)),
             );
 
             let total_recovered = already_recovered.saturating_add(recovered);
-            env.storage().instance().set(&StorageKey::ReinsuranceRecovered, &total_recovered);
+            env.storage()
+                .instance()
+                .set(&StorageKey::ReinsuranceRecovered, &total_recovered);
 
             env.events().publish(
                 (Symbol::new(&env, "reinsurance_recovered"),),
@@ -1792,7 +2108,10 @@ impl RiskPool {
                     policy_id,
                     loss_amount,
                     recovered_amount: recovered,
-                    coverage_remaining: config.coverage_limit.saturating_sub(total_recovered).max(0),
+                    coverage_remaining: config
+                        .coverage_limit
+                        .saturating_sub(total_recovered)
+                        .max(0),
                 },
             );
         }
@@ -1809,11 +2128,19 @@ impl RiskPool {
     /// remaining coverage. Coverage remaining is 0 (not an error) when no
     /// arrangement has ever been configured.
     pub fn get_reinsurance_stats(env: Env) -> ReinsuranceStats {
-        let total_premium_paid: i128 = env.storage().instance()
-            .get(&StorageKey::ReinsurancePremiumPaid).unwrap_or(0);
-        let total_recovered: i128 = env.storage().instance()
-            .get(&StorageKey::ReinsuranceRecovered).unwrap_or(0);
-        let coverage_limit = env.storage().instance()
+        let total_premium_paid: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::ReinsurancePremiumPaid)
+            .unwrap_or(0);
+        let total_recovered: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::ReinsuranceRecovered)
+            .unwrap_or(0);
+        let coverage_limit = env
+            .storage()
+            .instance()
             .get::<_, ReinsuranceConfig>(&StorageKey::Reinsurance)
             .map(|c| c.coverage_limit)
             .unwrap_or(0);
@@ -1829,31 +2156,72 @@ impl RiskPool {
     /// Return aggregate pool statistics: total deposited, locked, shares, and premium accumulators.
     pub fn get_stats(env: Env) -> PoolStats {
         PoolStats {
-            category:             env.storage().instance().get(&StorageKey::Category).unwrap(),
-            total_deposited:      env.storage().instance().get(&StorageKey::TotalDeposited).unwrap_or(0),
-            total_locked:         env.storage().instance().get(&StorageKey::TotalLocked).unwrap_or(0),
-            total_shares:         env.storage().instance().get(&StorageKey::TotalShares).unwrap_or(0),
-            accumulated_premium:  env.storage().instance().get(&StorageKey::AccumulatedPremium).unwrap_or(0),
-            accumulated_backstop: env.storage().instance().get(&StorageKey::AccumulatedBackstop).unwrap_or(0),
-            status:               env.storage().instance().get(&StorageKey::Status).unwrap_or(PoolStatus::Active),
+            category: env.storage().instance().get(&StorageKey::Category).unwrap(),
+            total_deposited: env
+                .storage()
+                .instance()
+                .get(&StorageKey::TotalDeposited)
+                .unwrap_or(0),
+            total_locked: env
+                .storage()
+                .instance()
+                .get(&StorageKey::TotalLocked)
+                .unwrap_or(0),
+            total_shares: env
+                .storage()
+                .instance()
+                .get(&StorageKey::TotalShares)
+                .unwrap_or(0),
+            accumulated_premium: env
+                .storage()
+                .instance()
+                .get(&StorageKey::AccumulatedPremium)
+                .unwrap_or(0),
+            accumulated_backstop: env
+                .storage()
+                .instance()
+                .get(&StorageKey::AccumulatedBackstop)
+                .unwrap_or(0),
+            status: env
+                .storage()
+                .instance()
+                .get(&StorageKey::Status)
+                .unwrap_or(PoolStatus::Active),
         }
     }
 
     /// Return the LP position for `provider`, or `None` if they have never deposited.
     pub fn get_position(env: Env, provider: Address) -> Option<LpPosition> {
-        env.storage().persistent().get(&StorageKey::LpPosition(provider))
+        env.storage()
+            .persistent()
+            .get(&StorageKey::LpPosition(provider))
     }
 
     /// Return the pool utilisation rate in basis points ((locked + queued_exits) / deposited × 10,000).
     /// Includes committed exit queue shares in utilization calculation (#693).
     /// Returns 0 if no USDC has been deposited.
     pub fn get_utilization_rate(env: Env) -> u32 {
-        let deposited: i128 = env.storage().instance().get(&StorageKey::TotalDeposited).unwrap_or(0);
-        let locked: i128    = env.storage().instance().get(&StorageKey::TotalLocked).unwrap_or(0);
-        let queued_exits: i128 = env.storage().instance().get(&StorageKey::QueuedExitShares).unwrap_or(0);
-        if deposited == 0 { return 0; }
+        let deposited: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalDeposited)
+            .unwrap_or(0);
+        let locked: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalLocked)
+            .unwrap_or(0);
+        let queued_exits: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::QueuedExitShares)
+            .unwrap_or(0);
+        if deposited == 0 {
+            return 0;
+        }
         let effective_locked = locked.saturating_add(queued_exits);
-        let util_bps = effective_locked.checked_mul(10_000)
+        let util_bps = effective_locked
+            .checked_mul(10_000)
             .and_then(|v| v.checked_div(deposited))
             .unwrap_or(0);
         // Saturate to u32::MAX if the result exceeds u32 range
@@ -1911,8 +2279,16 @@ impl RiskPool {
 
         // Enforce cooldown between consecutive fee updates (issue #778).
         let now = env.ledger().timestamp();
-        if let Some(existing) = env.storage().instance().get::<_, DynamicFeeConfig>(&StorageKey::DynamicFeeConfig) {
-            if now < existing.last_updated.saturating_add(FEE_UPDATE_COOLDOWN_SECONDS) {
+        if let Some(existing) = env
+            .storage()
+            .instance()
+            .get::<_, DynamicFeeConfig>(&StorageKey::DynamicFeeConfig)
+        {
+            if now
+                < existing
+                    .last_updated
+                    .saturating_add(FEE_UPDATE_COOLDOWN_SECONDS)
+            {
                 panic_with_error!(&env, Error::InvalidParameter);
             }
         }
@@ -1964,7 +2340,7 @@ impl RiskPool {
         env.storage()
             .instance()
             .get(&StorageKey::DynamicFeeConfig)
-            .unwrap_or_else(|| DynamicFeeConfig {
+            .unwrap_or(DynamicFeeConfig {
                 base_fee_bps: 0,
                 max_fee_bps: 1000,
                 min_fee_bps: 0,
@@ -2031,7 +2407,9 @@ impl RiskPool {
             discount_bps,
             name: name.clone(),
         };
-        env.storage().instance().set(&StorageKey::FeeTier(name.clone()), &tier);
+        env.storage()
+            .instance()
+            .set(&StorageKey::FeeTier(name.clone()), &tier);
 
         // Track tier names
         let mut names: Vec<Symbol> = env
@@ -2048,7 +2426,9 @@ impl RiskPool {
         }
         if !found {
             names.push_back(name.clone());
-            env.storage().instance().set(&StorageKey::FeeTierList, &names);
+            env.storage()
+                .instance()
+                .set(&StorageKey::FeeTierList, &names);
         }
 
         env.events().publish(
@@ -2082,7 +2462,9 @@ impl RiskPool {
                 pruned.push_back(names.get_unchecked(i));
             }
         }
-        env.storage().instance().set(&StorageKey::FeeTierList, &pruned);
+        env.storage()
+            .instance()
+            .set(&StorageKey::FeeTierList, &pruned);
     }
 
     /// Get a specific fee tier by name.
@@ -2092,7 +2474,8 @@ impl RiskPool {
 
     /// List all registered fee tier names.
     pub fn get_fee_tier_names(env: Env) -> Vec<Symbol> {
-        env.storage().instance()
+        env.storage()
+            .instance()
             .get(&StorageKey::FeeTierList)
             .unwrap_or_else(|| Vec::new(&env))
     }
@@ -2100,7 +2483,9 @@ impl RiskPool {
     /// Get the effective fee discount for a provider based on their deposit
     /// amount and lock duration. Returns the highest applicable discount.
     pub fn get_lp_fee_discount(env: Env, provider: Address) -> u32 {
-        let position: LpPosition = match env.storage().persistent()
+        let position: LpPosition = match env
+            .storage()
+            .persistent()
             .get(&StorageKey::LpPosition(provider.clone()))
         {
             Some(p) => p,
@@ -2118,10 +2503,15 @@ impl RiskPool {
 
         for i in 0..names.len() {
             let tier_name = names.get_unchecked(i);
-            if let Some(tier) = env.storage().instance().get::<_, FeeTier>(&StorageKey::FeeTier(tier_name.clone())) {
+            if let Some(tier) = env
+                .storage()
+                .instance()
+                .get::<_, FeeTier>(&StorageKey::FeeTier(tier_name.clone()))
+            {
                 let deposit_met = position.deposited >= tier.min_deposit;
                 let lock_duration = now.saturating_sub(position.deposited_at);
-                let lock_met = tier.min_lock_duration == 0 || lock_duration >= tier.min_lock_duration;
+                let lock_met =
+                    tier.min_lock_duration == 0 || lock_duration >= tier.min_lock_duration;
                 if deposit_met && lock_met && tier.discount_bps > best_discount {
                     best_discount = tier.discount_bps;
                 }
@@ -2133,31 +2523,46 @@ impl RiskPool {
 
     /// Return the current admin address. Panics with `NotInitialized` if not set up.
     pub fn get_admin(env: Env) -> Address {
-        env.storage().instance().get(&StorageKey::Admin)
+        env.storage()
+            .instance()
+            .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized))
     }
 
     /// Return the total number of unique LP addresses that have ever deposited.
     pub fn get_lp_count(env: Env) -> u32 {
-        env.storage().instance().get(&StorageKey::LpCount).unwrap_or(0)
+        env.storage()
+            .instance()
+            .get(&StorageKey::LpCount)
+            .unwrap_or(0)
     }
 
     /// Return the current storage schema version (defaults to 1 before any migration).
     pub fn get_version(env: Env) -> u32 {
-        env.storage().instance().get(&StorageKey::Version).unwrap_or(1)
+        env.storage()
+            .instance()
+            .get(&StorageKey::Version)
+            .unwrap_or(1)
     }
 
     /// Return the current premium split ratios in basis points: (lp, treasury, backstop).
     pub fn get_premium_split(env: Env) -> PremiumSplit {
         let (lp_bps, treas_bps, backstop_bps) = Self::get_premium_split_bps(&env);
-        PremiumSplit { lp_bps, treas_bps, backstop_bps }
+        PremiumSplit {
+            lp_bps,
+            treas_bps,
+            backstop_bps,
+        }
     }
 
     /// Return a paginated list of LP addresses that currently hold shares.
     /// `offset` defaults to 0 and `limit` defaults to 100 (capped at 500).
     pub fn get_lp_list(env: Env, offset: Option<u32>, limit: Option<u32>) -> PaginatedLps {
-        let total_count: u32 = env.storage().instance()
-            .get(&StorageKey::LpCount).unwrap_or(0);
+        let total_count: u32 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::LpCount)
+            .unwrap_or(0);
 
         let offset_val = offset.unwrap_or(0);
         let limit_val = core::cmp::min(limit.unwrap_or(100), 500);
@@ -2166,10 +2571,14 @@ impl RiskPool {
         if offset_val < total_count {
             let end = core::cmp::min(offset_val + limit_val, total_count);
             for i in offset_val..end {
-                if let Some(addr) = env.storage().persistent()
+                if let Some(addr) = env
+                    .storage()
+                    .persistent()
                     .get::<_, Address>(&StorageKey::LpAddress(i))
                 {
-                    if let Some(position) = env.storage().persistent()
+                    if let Some(position) = env
+                        .storage()
+                        .persistent()
                         .get::<_, LpPosition>(&StorageKey::LpPosition(addr.clone()))
                     {
                         if position.shares > 0 {
@@ -2188,8 +2597,16 @@ impl RiskPool {
 
     /// Available (unlocked) liquidity in USDC stroops.
     pub fn get_available_liquidity(env: Env) -> i128 {
-        let deposited: i128 = env.storage().instance().get(&StorageKey::TotalDeposited).unwrap_or(0);
-        let locked: i128    = env.storage().instance().get(&StorageKey::TotalLocked).unwrap_or(0);
+        let deposited: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalDeposited)
+            .unwrap_or(0);
+        let locked: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalLocked)
+            .unwrap_or(0);
         deposited.saturating_sub(locked)
     }
 
@@ -2217,20 +2634,28 @@ impl RiskPool {
     /// Admin-only: halt new deposits. Existing LPs may still withdraw and claim yield.
     pub fn pause(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
-        env.storage().instance().set(&StorageKey::Status, &PoolStatus::Paused);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Status, &PoolStatus::Paused);
         env.events().publish(
             (Symbol::new(&env, "pool_paused"),),
-            PoolPaused { admin: admin.clone() },
+            PoolPaused {
+                admin: admin.clone(),
+            },
         );
     }
 
     /// Admin-only: re-enable deposits after a pause.
     pub fn resume(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
-        env.storage().instance().set(&StorageKey::Status, &PoolStatus::Active);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Status, &PoolStatus::Active);
         env.events().publish(
             (Symbol::new(&env, "pool_resumed"),),
-            PoolResumed { admin: admin.clone() },
+            PoolResumed {
+                admin: admin.clone(),
+            },
         );
     }
 
@@ -2240,10 +2665,14 @@ impl RiskPool {
     pub fn start_winding_down(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
         Self::assert_active(&env);
-        env.storage().instance().set(&StorageKey::Status, &PoolStatus::WindingDown);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Status, &PoolStatus::WindingDown);
         env.events().publish(
             (Symbol::new(&env, "pool_winding_down"),),
-            PoolWindingDown { admin: admin.clone() },
+            PoolWindingDown {
+                admin: admin.clone(),
+            },
         );
     }
 
@@ -2257,19 +2686,38 @@ impl RiskPool {
     /// an "execute arbitrary cross-contract call" ability first) or adding
     /// a parallel `update_premium_split_via_dao` entrypoint gated on a
     /// passed/executed proposal — a real design decision, not made here.
-    pub fn update_premium_split(env: Env, admin: Address, lp_bps: i128, treas_bps: i128, backstop_bps: i128) {
+    pub fn update_premium_split(
+        env: Env,
+        admin: Address,
+        lp_bps: i128,
+        treas_bps: i128,
+        backstop_bps: i128,
+    ) {
         Self::require_admin(&env, &admin);
-        if lp_bps < 0 || lp_bps > 10_000 || treas_bps < 0 || treas_bps > 10_000 || backstop_bps < 0 || backstop_bps > 10_000 {
+        if !(0..=10_000).contains(&lp_bps)
+            || !(0..=10_000).contains(&treas_bps)
+            || !(0..=10_000).contains(&backstop_bps)
+        {
             panic_with_error!(&env, Error::InvalidSplit);
         }
         if lp_bps + treas_bps + backstop_bps != 10_000 {
             panic_with_error!(&env, Error::InvalidSplit);
         }
-        let split = PremiumSplit { lp_bps, treas_bps, backstop_bps };
-        env.storage().instance().set(&StorageKey::PremiumSplit, &split);
+        let split = PremiumSplit {
+            lp_bps,
+            treas_bps,
+            backstop_bps,
+        };
+        env.storage()
+            .instance()
+            .set(&StorageKey::PremiumSplit, &split);
         env.events().publish(
             (Symbol::new(&env, "premium_split_updated"),),
-            PremiumSplitUpdated { lp_bps, treas_bps, backstop_bps },
+            PremiumSplitUpdated {
+                lp_bps,
+                treas_bps,
+                backstop_bps,
+            },
         );
     }
 
@@ -2283,13 +2731,20 @@ impl RiskPool {
         backstop_bps: i128,
     ) {
         Self::require_admin(&env, &admin);
-        if lp_bps < 0 || lp_bps > 10_000 || treas_bps < 0 || treas_bps > 10_000 || backstop_bps < 0 || backstop_bps > 10_000 {
+        if !(0..=10_000).contains(&lp_bps)
+            || !(0..=10_000).contains(&treas_bps)
+            || !(0..=10_000).contains(&backstop_bps)
+        {
             panic_with_error!(&env, Error::InvalidSplit);
         }
         if lp_bps + treas_bps + backstop_bps != 10_000 {
             panic_with_error!(&env, Error::InvalidSplit);
         }
-        if env.storage().persistent().has(&StorageKey::PendingParameterChange) {
+        if env
+            .storage()
+            .persistent()
+            .has(&StorageKey::PendingParameterChange)
+        {
             panic_with_error!(&env, Error::ParameterChangePending);
         }
 
@@ -2304,7 +2759,9 @@ impl RiskPool {
             executable_after,
             executed: false,
         };
-        env.storage().persistent().set(&StorageKey::PendingParameterChange, &pending);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::PendingParameterChange, &pending);
         Self::extend_to_max(&env, &StorageKey::PendingParameterChange);
 
         env.events().publish(
@@ -2322,7 +2779,9 @@ impl RiskPool {
     /// Execute a previously proposed parameter change after the timelock expires.
     pub fn execute_parameter_change(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
-        let mut pending: PendingParameterChange = env.storage().persistent()
+        let mut pending: PendingParameterChange = env
+            .storage()
+            .persistent()
             .get(&StorageKey::PendingParameterChange)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingParameterChange));
 
@@ -2336,7 +2795,9 @@ impl RiskPool {
         }
 
         // Apply the parameter change
-        if pending.new_lp_bps < 0 || pending.new_treas_bps < 0 || pending.new_backstop_bps < 0
+        if pending.new_lp_bps < 0
+            || pending.new_treas_bps < 0
+            || pending.new_backstop_bps < 0
             || pending.new_lp_bps + pending.new_treas_bps + pending.new_backstop_bps != 10_000
         {
             panic_with_error!(&env, Error::InvalidSplit);
@@ -2346,11 +2807,15 @@ impl RiskPool {
             treas_bps: pending.new_treas_bps,
             backstop_bps: pending.new_backstop_bps,
         };
-        env.storage().instance().set(&StorageKey::PremiumSplit, &split);
+        env.storage()
+            .instance()
+            .set(&StorageKey::PremiumSplit, &split);
 
         // Mark as executed
         pending.executed = true;
-        env.storage().persistent().set(&StorageKey::PendingParameterChange, &pending);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::PendingParameterChange, &pending);
 
         env.events().publish(
             (Symbol::new(&env, "parameter_change_executed"),),
@@ -2366,20 +2831,30 @@ impl RiskPool {
     /// Cancel a pending parameter change.
     pub fn cancel_parameter_change(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
-        if !env.storage().persistent().has(&StorageKey::PendingParameterChange) {
+        if !env
+            .storage()
+            .persistent()
+            .has(&StorageKey::PendingParameterChange)
+        {
             panic_with_error!(&env, Error::NoPendingParameterChange);
         }
-        env.storage().persistent().remove(&StorageKey::PendingParameterChange);
+        env.storage()
+            .persistent()
+            .remove(&StorageKey::PendingParameterChange);
 
         env.events().publish(
             (Symbol::new(&env, "parameter_change_cancelled"),),
-            ParameterChangeCancelled { admin: admin.clone() },
+            ParameterChangeCancelled {
+                admin: admin.clone(),
+            },
         );
     }
 
     /// Get the pending parameter change, if any.
     pub fn get_pending_parameter_change(env: Env) -> Option<PendingParameterChange> {
-        env.storage().persistent().get(&StorageKey::PendingParameterChange)
+        env.storage()
+            .persistent()
+            .get(&StorageKey::PendingParameterChange)
     }
 
     /// Request an emergency withdrawal of unlocked liquidity.
@@ -2387,12 +2862,20 @@ impl RiskPool {
     /// Only one pending request may exist at a time.
     pub fn request_admin_withdrawal(env: Env, admin: Address, amount: i128) {
         Self::require_admin(&env, &admin);
-        if amount <= 0 { panic_with_error!(&env, Error::ZeroAmount); }
+        if amount <= 0 {
+            panic_with_error!(&env, Error::ZeroAmount);
+        }
 
         let available = Self::get_available_liquidity(env.clone());
-        if amount > available { panic_with_error!(&env, Error::Undercollateralized); }
+        if amount > available {
+            panic_with_error!(&env, Error::Undercollateralized);
+        }
 
-        if env.storage().persistent().has(&StorageKey::AdminWithdrawalRequest) {
+        if env
+            .storage()
+            .persistent()
+            .has(&StorageKey::AdminWithdrawalRequest)
+        {
             panic_with_error!(&env, Error::TimelockPending);
         }
 
@@ -2409,7 +2892,9 @@ impl RiskPool {
         if !guardians.is_empty() && threshold == 0 {
             panic_with_error!(&env, Error::InvalidThreshold);
         }
-        env.storage().persistent().set(&StorageKey::AdminWithdrawalApprovals, &0u32);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::AdminWithdrawalApprovals, &0u32);
 
         let now = env.ledger().timestamp();
         // Freeze the deadline now. Recomputing it at execution time would let a
@@ -2470,11 +2955,15 @@ impl RiskPool {
     pub fn execute_admin_withdrawal(env: Env, admin: Address) {
         let _guard = ReentrancyGuard::enter(&env);
         Self::require_admin(&env, &admin);
-        let req: AdminWithdrawalRequest = env.storage().persistent()
+        let req: AdminWithdrawalRequest = env
+            .storage()
+            .persistent()
             .get(&StorageKey::AdminWithdrawalRequest)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingWithdrawal));
 
-        if req.executed { panic_with_error!(&env, Error::AlreadyReleased); }
+        if req.executed {
+            panic_with_error!(&env, Error::AlreadyReleased);
+        }
 
         let threshold: u32 = env
             .storage()
@@ -2502,23 +2991,39 @@ impl RiskPool {
         // the timelock can shrink the available balance — executing blindly would
         // drain funds earmarked as policy collateral.
         let available = Self::get_available_liquidity(env.clone());
-        if req.amount > available { panic_with_error!(&env, Error::Undercollateralized); }
+        if req.amount > available {
+            panic_with_error!(&env, Error::Undercollateralized);
+        }
 
         // CEI: Persist state changes before external transfer
         let mut req = req;
         req.executed = true;
-        env.storage().persistent().set(&StorageKey::AdminWithdrawalRequest, &req);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::AdminWithdrawalRequest, &req);
         Self::extend_withdrawal_ttl(&env, &StorageKey::AdminWithdrawalRequest);
 
-        let total_deposited: i128 = env.storage().instance()
-            .get(&StorageKey::TotalDeposited).unwrap_or(0);
-        env.storage().instance()
-            .set(&StorageKey::TotalDeposited, &(total_deposited.saturating_sub(req.amount)));
+        let total_deposited: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalDeposited)
+            .unwrap_or(0);
+        env.storage().instance().set(
+            &StorageKey::TotalDeposited,
+            &(total_deposited.saturating_sub(req.amount)),
+        );
 
-        let usdc: Address = env.storage().instance().get(&StorageKey::UsdcToken).unwrap();
+        let usdc: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::UsdcToken)
+            .unwrap();
         let treasury: Address = env.storage().instance().get(&StorageKey::Treasury).unwrap();
-        token::Client::new(&env, &usdc)
-            .transfer(&env.current_contract_address(), &treasury, &req.amount);
+        token::Client::new(&env, &usdc).transfer(
+            &env.current_contract_address(),
+            &treasury,
+            &req.amount,
+        );
 
         env.events().publish(
             (Symbol::new(&env, "admin_withdrawal_executed"),),
@@ -2532,14 +3037,22 @@ impl RiskPool {
     /// Cancel a pending admin withdrawal request.
     pub fn cancel_admin_withdrawal(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
-        if !env.storage().persistent().has(&StorageKey::AdminWithdrawalRequest) {
+        if !env
+            .storage()
+            .persistent()
+            .has(&StorageKey::AdminWithdrawalRequest)
+        {
             panic_with_error!(&env, Error::NoPendingWithdrawal);
         }
-        env.storage().persistent().remove(&StorageKey::AdminWithdrawalRequest);
+        env.storage()
+            .persistent()
+            .remove(&StorageKey::AdminWithdrawalRequest);
 
         env.events().publish(
             (Symbol::new(&env, "admin_withdrawal_cancelled"),),
-            AdminWithdrawalCancelled { admin: admin.clone() },
+            AdminWithdrawalCancelled {
+                admin: admin.clone(),
+            },
         );
     }
 
@@ -2552,9 +3065,18 @@ impl RiskPool {
     /// requires `threshold` guardians to call `approve_upgrade` before the
     /// WASM is actually replaced, guarding this irreversible operation
     /// against a single compromised admin key.
-    pub fn upgrade(env: Env, admin: Address, new_wasm_hash: soroban_sdk::BytesN<32>, new_version: u32) {
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        new_wasm_hash: soroban_sdk::BytesN<32>,
+        new_version: u32,
+    ) {
         Self::require_admin(&env, &admin);
-        let current_version: u32 = env.storage().instance().get(&StorageKey::Version).unwrap_or(1);
+        let current_version: u32 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Version)
+            .unwrap_or(1);
         if new_version <= current_version {
             panic_with_error!(&env, Error::InvalidVersion);
         }
@@ -2566,7 +3088,9 @@ impl RiskPool {
             .unwrap_or(0);
         if threshold == 0 {
             Self::run_migrations(&env, current_version, new_version);
-            env.storage().instance().set(&StorageKey::Version, &new_version);
+            env.storage()
+                .instance()
+                .set(&StorageKey::Version, &new_version);
             env.deployer().update_current_contract_wasm(new_wasm_hash);
 
             env.events().publish(
@@ -2584,7 +3108,9 @@ impl RiskPool {
             new_version,
             approvals: Vec::new(&env),
         };
-        env.storage().instance().set(&StorageKey::PendingUpgrade, &pending);
+        env.storage()
+            .instance()
+            .set(&StorageKey::PendingUpgrade, &pending);
     }
 
     /// Run storage migrations from old_version to new_version.
@@ -2641,13 +3167,18 @@ impl RiskPool {
             }
         }
 
-        env.storage().instance().set(&StorageKey::Guardians, &guardians);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Guardians, &guardians);
         env.storage()
             .instance()
             .set(&StorageKey::GuardianThreshold, &threshold);
         env.events().publish(
             (Symbol::new(&env, "guardians_updated"),),
-            GuardiansUpdated { guardians, threshold },
+            GuardiansUpdated {
+                guardians,
+                threshold,
+            },
         );
     }
 
@@ -2702,8 +3233,10 @@ impl RiskPool {
             panic_with_error!(&env, Error::MinGuardiansUnmet);
         }
 
-        let existing: Option<PendingGuardianRemoval> =
-            env.storage().instance().get(&StorageKey::PendingGuardianRemoval);
+        let existing: Option<PendingGuardianRemoval> = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingGuardianRemoval);
         if existing.is_some() {
             panic_with_error!(&env, Error::AdminTransferPending);
         }
@@ -2768,7 +3301,9 @@ impl RiskPool {
             // Apply the removal: build the new guardian set without the
             // removed address. Clear the pending slot before applying so
             // nothing can observe an inconsistent transient state.
-            env.storage().instance().remove(&StorageKey::PendingGuardianRemoval);
+            env.storage()
+                .instance()
+                .remove(&StorageKey::PendingGuardianRemoval);
 
             let mut new_set: Vec<Address> = Vec::new(&env);
             for g in guardians.iter() {
@@ -2788,7 +3323,9 @@ impl RiskPool {
             } else {
                 threshold
             };
-            env.storage().instance().set(&StorageKey::Guardians, &new_set);
+            env.storage()
+                .instance()
+                .set(&StorageKey::Guardians, &new_set);
             env.storage()
                 .instance()
                 .set(&StorageKey::GuardianThreshold, &new_threshold);
@@ -2800,7 +3337,9 @@ impl RiskPool {
                 },
             );
         } else {
-            env.storage().instance().set(&StorageKey::PendingGuardianRemoval, &pending);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingGuardianRemoval, &pending);
         }
     }
 
@@ -2808,24 +3347,38 @@ impl RiskPool {
     /// before it reaches the approval threshold.
     pub fn cancel_pending_guardian_removal(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
-        if !env.storage().instance().has(&StorageKey::PendingGuardianRemoval) {
+        if !env
+            .storage()
+            .instance()
+            .has(&StorageKey::PendingGuardianRemoval)
+        {
             panic_with_error!(&env, Error::NoPendingUpgrade);
         }
-        env.storage().instance().remove(&StorageKey::PendingGuardianRemoval);
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingGuardianRemoval);
     }
 
     /// Cancel a pending admin approval for an admin change.
     pub fn cancel_pending_admin_change(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
-        if !env.storage().instance().has(&StorageKey::PendingAdminChange) {
+        if !env
+            .storage()
+            .instance()
+            .has(&StorageKey::PendingAdminChange)
+        {
             panic_with_error!(&env, Error::NoPendingUpgrade);
         }
-        env.storage().instance().remove(&StorageKey::PendingAdminChange);
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingAdminChange);
     }
 
     /// Read the currently armed guardian-removal proposal, if any.
     pub fn get_pending_guardian_removal(env: Env) -> Option<PendingGuardianRemoval> {
-        env.storage().instance().get(&StorageKey::PendingGuardianRemoval)
+        env.storage()
+            .instance()
+            .get(&StorageKey::PendingGuardianRemoval)
     }
 
     /// Return the current guardian set.
@@ -2853,7 +3406,10 @@ impl RiskPool {
     /// registered, or `0` if none. `accept_admin` succeeds only once
     /// `now >= this + ADMIN_TRANSFER_TIMELOCK` (issue #356).
     pub fn get_pending_admin_since(env: Env) -> u64 {
-        env.storage().instance().get(&StorageKey::PendingAdminSince).unwrap_or(0)
+        env.storage()
+            .instance()
+            .get(&StorageKey::PendingAdminSince)
+            .unwrap_or(0)
     }
 
     /// Guardian approval for the pending upgrade. Once enough guardians have
@@ -2909,8 +3465,11 @@ impl RiskPool {
         );
 
         if pending.approvals.len() >= threshold {
-            let current_version: u32 =
-                env.storage().instance().get(&StorageKey::Version).unwrap_or(1);
+            let current_version: u32 = env
+                .storage()
+                .instance()
+                .get(&StorageKey::Version)
+                .unwrap_or(1);
             env.storage().instance().remove(&StorageKey::PendingUpgrade);
             Self::run_migrations(&env, current_version, pending.new_version);
             env.storage()
@@ -2926,7 +3485,9 @@ impl RiskPool {
                 },
             );
         } else {
-            env.storage().instance().set(&StorageKey::PendingUpgrade, &pending);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingUpgrade, &pending);
         }
     }
 
@@ -2960,13 +3521,19 @@ impl RiskPool {
         // Issue #457: reject a fresh proposal while one is already pending —
         // the armed transfer must complete (be accepted) before another can
         // be made, so the timelock clock can never be reset by re-proposing.
-        let pending: Option<Address> = env.storage().instance()
+        let pending: Option<Address> = env
+            .storage()
+            .instance()
             .get(&StorageKey::PendingAdmin)
             .unwrap_or(None);
         if pending.is_some() {
             panic_with_error!(&env, Error::AdminTransferPending);
         }
-        if env.storage().instance().has(&StorageKey::PendingAdminChange) {
+        if env
+            .storage()
+            .instance()
+            .has(&StorageKey::PendingAdminChange)
+        {
             panic_with_error!(&env, Error::AdminTransferPending);
         }
 
@@ -2976,7 +3543,9 @@ impl RiskPool {
             .get(&StorageKey::GuardianThreshold)
             .unwrap_or(0);
         if threshold == 0 {
-            env.storage().instance().set(&StorageKey::PendingAdmin, &new_admin);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingAdmin, &new_admin);
             env.storage()
                 .instance()
                 .set(&StorageKey::PendingAdminSince, &env.ledger().timestamp());
@@ -3036,8 +3605,12 @@ impl RiskPool {
             .unwrap_or(0);
 
         if pending.approvals.len() >= threshold {
-            env.storage().instance().remove(&StorageKey::PendingAdminChange);
-            env.storage().instance().set(&StorageKey::PendingAdmin, &new_admin);
+            env.storage()
+                .instance()
+                .remove(&StorageKey::PendingAdminChange);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingAdmin, &new_admin);
             // Issue #457: arm the timelock at most once per transfer — never
             // overwrite an already-armed `PendingAdminSince`, or the
             // `ADMIN_TRANSFER_TIMELOCK` would restart from this later moment.
@@ -3057,7 +3630,9 @@ impl RiskPool {
     /// only once `ADMIN_TRANSFER_TIMELOCK` has elapsed since the transfer was
     /// registered (issue #356).
     pub fn accept_admin(env: Env, admin: Address) {
-        let pending_admin: Address = env.storage().instance()
+        let pending_admin: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::PendingAdmin)
             .unwrap_or_else(|| panic_with_error!(&env, Error::Unauthorized));
         // Only the pending admin can accept
@@ -3066,8 +3641,11 @@ impl RiskPool {
         }
         admin.require_auth();
         Self::require_not_zero_address(&env, &admin);
-        let since: u64 = env.storage().instance()
-            .get(&StorageKey::PendingAdminSince).unwrap_or(0);
+        let since: u64 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingAdminSince)
+            .unwrap_or(0);
         if env.ledger().timestamp() < since.saturating_add(ADMIN_TRANSFER_TIMELOCK) {
             panic_with_error!(&env, Error::AdminTimelockNotExpired);
         }
@@ -3075,24 +3653,33 @@ impl RiskPool {
         env.storage().instance().set(&StorageKey::Admin, &admin);
         // Clear the proposal
         env.storage().instance().remove(&StorageKey::PendingAdmin);
-        env.storage().instance().remove(&StorageKey::PendingAdminSince);
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingAdminSince);
         // Emit event
         env.events().publish(
             (Symbol::new(&env, "admin_updated"),),
-            AdminUpdated {
-                new_admin: admin,
-            },
+            AdminUpdated { new_admin: admin },
         );
     }
 
     /// Enforces that only admin, the registered policy engine, or the registered
     /// claims processor may call capital-lock functions.
     fn require_protocol_caller(env: &Env, caller: &Address) {
-        let admin: Address = env.storage().instance().get(&StorageKey::Admin)
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
-        let pe: Address = env.storage().instance().get(&StorageKey::PolicyEngine)
+        let pe: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PolicyEngine)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
-        let cp: Address = env.storage().instance().get(&StorageKey::ClaimsProcessor)
+        let cp: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::ClaimsProcessor)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
         if *caller != admin && *caller != pe && *caller != cp {
             panic_with_error!(env, Error::Unauthorized);
@@ -3101,9 +3688,14 @@ impl RiskPool {
     }
 
     fn require_admin(env: &Env, caller: &Address) {
-        let admin: Address = env.storage().instance().get(&StorageKey::Admin)
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
-        if *caller != admin { panic_with_error!(env, Error::Unauthorized); }
+        if *caller != admin {
+            panic_with_error!(env, Error::Unauthorized);
+        }
         caller.require_auth();
     }
 
@@ -3137,10 +3729,7 @@ impl RiskPool {
     /// move funds — a deposit made to it would lock capital with no recovery
     /// path (issue #647).
     fn require_not_zero_address(env: &Env, address: &Address) {
-        let zero = Address::from_string(&soroban_sdk::String::from_str(
-            env,
-            ZERO_ADDRESS,
-        ));
+        let zero = Address::from_string(&soroban_sdk::String::from_str(env, ZERO_ADDRESS));
         if *address == zero {
             panic_with_error!(env, Error::InvalidAddress);
         }
@@ -3149,16 +3738,29 @@ impl RiskPool {
     /// Return the current premium split ratios in basis points, falling back to the
     /// compiled-in defaults if the admin has never called `update_premium_split`.
     fn get_premium_split_bps(env: &Env) -> (i128, i128, i128) {
-        match env.storage().instance().get::<_, PremiumSplit>(&StorageKey::PremiumSplit) {
+        match env
+            .storage()
+            .instance()
+            .get::<_, PremiumSplit>(&StorageKey::PremiumSplit)
+        {
             Some(split) => (split.lp_bps, split.treas_bps, split.backstop_bps),
-            None => (DEFAULT_PREMIUM_LP_BPS, DEFAULT_PREMIUM_TREAS_BPS, DEFAULT_PREMIUM_BACKSTOP_BPS),
+            None => (
+                DEFAULT_PREMIUM_LP_BPS,
+                DEFAULT_PREMIUM_TREAS_BPS,
+                DEFAULT_PREMIUM_BACKSTOP_BPS,
+            ),
         }
     }
 
     fn assert_active(env: &Env) {
-        let status: PoolStatus = env.storage().instance()
-            .get(&StorageKey::Status).unwrap_or(PoolStatus::Active);
-        if status != PoolStatus::Active { panic_with_error!(env, Error::PoolNotActive); }
+        let status: PoolStatus = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Status)
+            .unwrap_or(PoolStatus::Active);
+        if status != PoolStatus::Active {
+            panic_with_error!(env, Error::PoolNotActive);
+        }
     }
 
     /// Withdrawals are allowed while the pool is `Active` or `WindingDown`, but not
@@ -3204,32 +3806,55 @@ impl RiskPool {
     /// succeed (liquidity available, position intact), because a panic here
     /// would revert the unrelated interaction that triggered the sweep.
     fn sweep_expired_exits(env: &Env, max_scan: u32, skip: Option<&Address>) -> u32 {
-        let lp_count: u32 = env.storage().instance().get(&StorageKey::LpCount).unwrap_or(0);
-        let status: PoolStatus = env.storage().instance()
-            .get(&StorageKey::Status).unwrap_or(PoolStatus::Active);
+        let lp_count: u32 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::LpCount)
+            .unwrap_or(0);
+        let status: PoolStatus = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Status)
+            .unwrap_or(PoolStatus::Active);
         if max_scan == 0 || lp_count == 0 || status == PoolStatus::Paused {
             return 0;
         }
 
         let scan = max_scan.min(lp_count);
-        let start: u32 = env.storage().instance().get(&StorageKey::ExitCursor).unwrap_or(0);
+        let start: u32 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::ExitCursor)
+            .unwrap_or(0);
         let now = env.ledger().timestamp();
         let mut settled = 0u32;
 
         for step in 0..scan {
             let idx = (start % lp_count + step) % lp_count;
-            let Some(provider) = env.storage().persistent()
-                .get::<_, Address>(&StorageKey::LpAddress(idx)) else { continue };
+            let Some(provider) = env
+                .storage()
+                .persistent()
+                .get::<_, Address>(&StorageKey::LpAddress(idx))
+            else {
+                continue;
+            };
             if skip == Some(&provider) {
                 continue;
             }
-            let Some(request) = env.storage().persistent()
-                .get::<_, ExitRequest>(&StorageKey::ExitReq(provider.clone())) else { continue };
+            let Some(request) = env
+                .storage()
+                .persistent()
+                .get::<_, ExitRequest>(&StorageKey::ExitReq(provider.clone()))
+            else {
+                continue;
+            };
             if now < request.claimable_at {
                 continue;
             }
 
-            let position: Option<LpPosition> = env.storage().persistent()
+            let position: Option<LpPosition> = env
+                .storage()
+                .persistent()
                 .get(&StorageKey::LpPosition(provider.clone()));
             let held = position.map(|p| p.shares).unwrap_or(0);
             let shares = request.shares.min(held);
@@ -3239,12 +3864,21 @@ impl RiskPool {
                 continue;
             }
 
-            let total_deposited: i128 = env.storage().instance()
-                .get(&StorageKey::TotalDeposited).unwrap_or(0);
-            let total_shares: i128 = env.storage().instance()
-                .get(&StorageKey::TotalShares).unwrap_or(0);
-            let total_locked: i128 = env.storage().instance()
-                .get(&StorageKey::TotalLocked).unwrap_or(0);
+            let total_deposited: i128 = env
+                .storage()
+                .instance()
+                .get(&StorageKey::TotalDeposited)
+                .unwrap_or(0);
+            let total_shares: i128 = env
+                .storage()
+                .instance()
+                .get(&StorageKey::TotalShares)
+                .unwrap_or(0);
+            let total_locked: i128 = env
+                .storage()
+                .instance()
+                .get(&StorageKey::TotalLocked)
+                .unwrap_or(0);
             let available = total_deposited.saturating_sub(total_locked);
             let amount = match shares.checked_mul(total_deposited) {
                 Some(v) if total_shares > 0 => v / total_shares,
@@ -3283,7 +3917,10 @@ impl RiskPool {
             settled += 1;
         }
 
-        env.storage().instance().set(&StorageKey::ExitCursor, &((start % lp_count + scan) % lp_count));
+        env.storage().instance().set(
+            &StorageKey::ExitCursor,
+            &((start % lp_count + scan) % lp_count),
+        );
         settled
     }
 
@@ -3298,15 +3935,21 @@ impl RiskPool {
             .instance()
             .get(&StorageKey::QueuedExitShares)
             .unwrap_or(0);
-        env.storage()
-            .instance()
-            .set(&StorageKey::QueuedExitShares, &queued.saturating_sub(shares).max(0));
+        env.storage().instance().set(
+            &StorageKey::QueuedExitShares,
+            &queued.saturating_sub(shares).max(0),
+        );
     }
 
     fn assert_withdrawable(env: &Env) {
-        let status: PoolStatus = env.storage().instance()
-            .get(&StorageKey::Status).unwrap_or(PoolStatus::Active);
-        if status == PoolStatus::Paused { panic_with_error!(env, Error::PoolNotActive); }
+        let status: PoolStatus = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Status)
+            .unwrap_or(PoolStatus::Active);
+        if status == PoolStatus::Paused {
+            panic_with_error!(env, Error::PoolNotActive);
+        }
     }
 
     /// Extend a persistent entry's TTL to the network maximum. Used for
@@ -3320,7 +3963,9 @@ impl RiskPool {
     /// (~30 days / ~1 year) comfortably cover the `TIMELOCK_SECONDS` (7-day) wait
     /// between requesting and executing a withdrawal (issue #244).
     fn extend_withdrawal_ttl(env: &Env, key: &StorageKey) {
-        env.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
     /// Settle `position`'s accrued yield in memory (updates `yield_claimed`,
@@ -3331,8 +3976,16 @@ impl RiskPool {
     /// only after every state mutation for the operation has landed
     /// (checks-effects-interactions; avoids reentering mid-deposit/withdraw).
     fn settle_yield(env: &Env, position: &mut LpPosition) -> i128 {
-        let total_shares: i128 = env.storage().instance().get(&StorageKey::TotalShares).unwrap_or(0);
-        let acc_per_share: i128 = env.storage().instance().get(&StorageKey::AccumulatedPerShare).unwrap_or(0);
+        let total_shares: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalShares)
+            .unwrap_or(0);
+        let acc_per_share: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::AccumulatedPerShare)
+            .unwrap_or(0);
         if total_shares == 0 {
             return 0;
         }
@@ -3355,7 +4008,9 @@ impl RiskPool {
     pub fn toggle_compound(env: Env, provider: Address, enabled: bool) {
         provider.require_auth();
         let lp_key = StorageKey::LpPosition(provider.clone());
-        let mut position: LpPosition = env.storage().persistent()
+        let mut position: LpPosition = env
+            .storage()
+            .persistent()
             .get(&lp_key)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NoShares));
         position.compound_enabled = enabled;
@@ -3364,10 +4019,7 @@ impl RiskPool {
 
         env.events().publish(
             (Symbol::new(&env, "compound_yield_toggled"),),
-            CompoundYieldToggled {
-                provider,
-                enabled,
-            },
+            CompoundYieldToggled { provider, enabled },
         );
     }
 
@@ -3390,11 +4042,20 @@ impl RiskPool {
             .unwrap_or_else(|| panic_with_error!(&env, Error::NoShares));
 
         let total_deposited: i128 = env
-            .storage().instance().get(&StorageKey::TotalDeposited).unwrap_or(0);
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalDeposited)
+            .unwrap_or(0);
         let total_locked: i128 = env
-            .storage().instance().get(&StorageKey::TotalLocked).unwrap_or(0);
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalLocked)
+            .unwrap_or(0);
         let total_shares: i128 = env
-            .storage().instance().get(&StorageKey::TotalShares).unwrap_or(0);
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalShares)
+            .unwrap_or(0);
 
         if total_shares == 0 || position.shares == 0 {
             return CollateralizationInfo {
@@ -3407,13 +4068,15 @@ impl RiskPool {
 
         // LP's proportional share of available liquidity (deposited - locked)
         let available = total_deposited.saturating_sub(total_locked);
-        let position_value = position.shares
+        let position_value = position
+            .shares
             .checked_mul(available)
             .and_then(|v| v.checked_div(total_shares))
             .unwrap_or(0);
 
         // LP's proportional share of locked capital
-        let position_liability = position.shares
+        let position_liability = position
+            .shares
             .checked_mul(total_locked)
             .and_then(|v| v.checked_div(total_shares))
             .unwrap_or(0);
@@ -3426,7 +4089,11 @@ impl RiskPool {
                 .checked_mul(10_000)
                 .and_then(|v| v.checked_div(position_liability))
                 .unwrap_or(0);
-            if ratio > u32::MAX as i128 { u32::MAX } else { ratio as u32 }
+            if ratio > u32::MAX as i128 {
+                u32::MAX
+            } else {
+                ratio as u32
+            }
         };
 
         CollateralizationInfo {
@@ -3472,7 +4139,8 @@ impl RiskPool {
         // Calculate shares to seize: proportional to undercollateralization
         // At 0 bps ratio, seize all shares. At 5000 bps (50%), seize ~50%.
         let undercollateral_bps = 10_000u32.saturating_sub(info.collateralization_bps);
-        let shares_seized = position.shares
+        let shares_seized = position
+            .shares
             .checked_mul(undercollateral_bps as i128)
             .and_then(|v| v.checked_div(10_000))
             .unwrap_or(0);
@@ -3483,9 +4151,15 @@ impl RiskPool {
 
         // Calculate amount recovered (proportional to shares seized)
         let total_shares: i128 = env
-            .storage().instance().get(&StorageKey::TotalShares).unwrap_or(0);
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalShares)
+            .unwrap_or(0);
         let total_deposited: i128 = env
-            .storage().instance().get(&StorageKey::TotalDeposited).unwrap_or(0);
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalDeposited)
+            .unwrap_or(0);
 
         let amount_recovered = if total_shares > 0 {
             shares_seized
@@ -3511,12 +4185,13 @@ impl RiskPool {
         new_position.yield_debt = (acc_per_share * new_position.shares) / 1_000_000_000_000;
 
         if new_position.shares <= 0 {
-            env.storage().persistent().remove(&StorageKey::LpPosition(provider.clone()));
+            env.storage()
+                .persistent()
+                .remove(&StorageKey::LpPosition(provider.clone()));
         } else {
-            env.storage().persistent().set(
-                &StorageKey::LpPosition(provider.clone()),
-                &new_position,
-            );
+            env.storage()
+                .persistent()
+                .set(&StorageKey::LpPosition(provider.clone()), &new_position);
         }
 
         // Issue #788: only reduce total_shares — the seized USDC stays in the
@@ -3524,7 +4199,10 @@ impl RiskPool {
         // reduced. Reducing it would understate share value: surviving LPs'
         // shares would map to less capital than actually exists in the pool.
         let current_total_shares: i128 = env
-            .storage().instance().get(&StorageKey::TotalShares).unwrap_or(0);
+            .storage()
+            .instance()
+            .get(&StorageKey::TotalShares)
+            .unwrap_or(0);
         env.storage().instance().set(
             &StorageKey::TotalShares,
             &current_total_shares.saturating_sub(shares_seized),
@@ -3562,12 +4240,17 @@ impl RiskPool {
 
     /// Return the LP NFT token ID for a given provider address, if they have one.
     pub fn get_provider_nft(env: Env, provider: Address) -> Option<u64> {
-        env.storage().persistent().get(&StorageKey::ProviderNft(provider))
+        env.storage()
+            .persistent()
+            .get(&StorageKey::ProviderNft(provider))
     }
 
     /// Return the next LP NFT token ID that will be minted.
     pub fn get_next_nft_id(env: Env) -> u64 {
-        env.storage().instance().get(&StorageKey::NextNftId).unwrap_or(1)
+        env.storage()
+            .instance()
+            .get(&StorageKey::NextNftId)
+            .unwrap_or(1)
     }
 
     /// Mint a soulbound LP NFT for a new provider. Called internally on first deposit.
@@ -3582,18 +4265,27 @@ impl RiskPool {
         // If a provider already has an NFT, we should not mint another one.
         // This prevents providers from bypassing position limits or gaining
         // disproportionate governance weight.
-        if env.storage().persistent().has(&StorageKey::ProviderNft(provider.clone())) {
+        if env
+            .storage()
+            .persistent()
+            .has(&StorageKey::ProviderNft(provider.clone()))
+        {
             panic_with_error!(env, Error::ProviderAlreadyHasNft);
         }
 
-        let token_id: u64 = env.storage().instance()
-            .get(&StorageKey::NextNftId).unwrap_or(1);
+        let token_id: u64 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::NextNftId)
+            .unwrap_or(1);
         // The u64 ID space is finite. Never wrap back to zero and risk
         // overwriting an existing LP NFT when the final ID is consumed.
         let next_token_id = token_id
             .checked_add(1)
             .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
-        env.storage().instance().set(&StorageKey::NextNftId, &next_token_id);
+        env.storage()
+            .instance()
+            .set(&StorageKey::NextNftId, &next_token_id);
 
         let nft = LpNft {
             token_id,
@@ -3604,9 +4296,13 @@ impl RiskPool {
             deposited: position.deposited,
             active: true,
         };
-        env.storage().persistent().set(&StorageKey::LpNft(token_id), &nft);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::LpNft(token_id), &nft);
         Self::extend_to_max(env, &StorageKey::LpNft(token_id));
-        env.storage().persistent().set(&StorageKey::ProviderNft(provider.clone()), &token_id);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::ProviderNft(provider.clone()), &token_id);
         Self::extend_to_max(env, &StorageKey::ProviderNft(provider.clone()));
 
         env.events().publish(
@@ -3622,7 +4318,11 @@ impl RiskPool {
 
     /// Update an existing LP NFT after deposit/withdraw. Called internally.
     fn update_lp_nft(env: &Env, provider: &Address, position: &LpPosition) {
-        let token_id: u64 = match env.storage().persistent().get::<_, u64>(&StorageKey::ProviderNft(provider.clone())) {
+        let token_id: u64 = match env
+            .storage()
+            .persistent()
+            .get::<_, u64>(&StorageKey::ProviderNft(provider.clone()))
+        {
             Some(id) => id,
             None => return, // No NFT yet (shouldn't happen after mint)
         };
@@ -3633,7 +4333,9 @@ impl RiskPool {
         nft.shares = position.shares;
         nft.deposited = position.deposited;
         nft.active = position.shares > 0;
-        env.storage().persistent().set(&StorageKey::LpNft(token_id), &nft);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::LpNft(token_id), &nft);
 
         env.events().publish(
             (Symbol::new(env, "lp_nft_updated"),),
@@ -3654,9 +4356,12 @@ impl RiskPool {
         if amount <= 0 {
             return;
         }
-        let usdc: Address = env.storage().instance().get(&StorageKey::UsdcToken).unwrap();
-        token::Client::new(&env, &usdc)
-            .transfer(&env.current_contract_address(), provider, &amount);
+        let usdc: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::UsdcToken)
+            .unwrap();
+        token::Client::new(env, &usdc).transfer(&env.current_contract_address(), provider, &amount);
 
         env.events().publish(
             (Symbol::new(env, "yield_claimed"),),
@@ -3673,7 +4378,7 @@ impl RiskPool {
     /// Multi-byte UTF-8 character names are accepted up to 32 characters.
     pub fn set_pool_name(env: Env, admin: Address, name: String) {
         Self::require_admin(&env, &admin);
-        if name.len() == 0 || name.len() > MAX_POOL_NAME_LEN {
+        if name.is_empty() || name.len() > MAX_POOL_NAME_LEN {
             panic_with_error!(&env, Error::NameTooLong);
         }
         env.storage().instance().set(&StorageKey::PoolName, &name);
@@ -3694,9 +4399,9 @@ mod test_edge;
 #[cfg(test)]
 mod test_exit_queue;
 #[cfg(test)]
-mod test_reinsurance;
-#[cfg(test)]
 mod test_reentrancy;
+#[cfg(test)]
+mod test_reinsurance;
 
 #[cfg(test)]
 mod test_guardians;

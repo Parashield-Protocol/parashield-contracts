@@ -52,5 +52,5 @@ log "  stellar contract invoke --id $ORACLE_VERIFIER_ID --network $NETWORK -- ge
 log ""
 log "Test submission (from the oracle key):"
 log "  stellar contract invoke --id $ORACLE_VERIFIER_ID --source <oracle-key> --network $NETWORK -- submit_data \\"
-log "    --oracle $ORACLE_ADDRESS --data_type $DATA_TYPE --key 'rainfall:kisumu:2026-06' \\"
+log "    --oracle $ORACLE_ADDRESS --data_type $DATA_TYPE --key 'kis2606' \\"
 log "    --value 450000000 --confidence 92 --timestamp \$(date +%s)"

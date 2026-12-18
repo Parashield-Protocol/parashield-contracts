@@ -176,11 +176,11 @@ fn buy_policies(w: &mut World, buyer: &Address, n: usize) -> std::vec::Vec<u128>
     out
 }
 
-fn submit_rainfall(w: &World, key: soroban_sdk::Symbol, mm_7dec: i128) {
+fn submit_rainfall(w: &World, key: &str, mm_7dec: i128) {
     OracleVerifierClient::new(&w.env, &w.oracle_id).submit_data(
         &w.oracle_w,
         &symbol_short!("weather"),
-        &key,
+        &soroban_sdk::String::from_str(&w.env, key),
         &mm_7dec,
         &95u32,
         &w.env.ledger().timestamp(),
@@ -342,7 +342,7 @@ fn submit_claim_after_auto_process_is_refused() {
     let buyer = Address::generate(&w.env);
     let policy_id = buy_policies(&mut w, &buyer, 1)[0];
     // Trigger met → auto_process settles the policy.
-    submit_rainfall(&w, symbol_short!("kis2606"), 20_000_000);
+    submit_rainfall(&w, "kis2606", 20_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     cp.auto_process(&w.keeper, &policy_id, &None);
@@ -364,7 +364,7 @@ fn auto_process_settles_the_existing_claim_in_place() {
     let policy_id = buy_policies(&mut w, &buyer, 1)[0];
     // Trigger not met, so the claim is rejected rather than paid and the test
     // does not depend on the pool's payout path succeeding.
-    submit_rainfall(&w, symbol_short!("kis2606"), 90_000_000);
+    submit_rainfall(&w, "kis2606", 90_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let filed = cp.submit_claim(&buyer, &policy_id);
@@ -407,7 +407,7 @@ fn settled_policy_cannot_be_claimed_again() {
     let policy_id = buy_policies(&mut w, &buyer, 1)[0];
     // Trigger not met → the claim is rejected rather than paid, so the test
     // does not depend on pool settlement succeeding.
-    submit_rainfall(&w, symbol_short!("kis2606"), 90_000_000);
+    submit_rainfall(&w, "kis2606", 90_000_000);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &policy_id);

@@ -20,8 +20,8 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype, contracterror, panic_with_error,
-    Address, Bytes, BytesN, Env, Vec, Symbol, SymbolStr, TryFromVal, IntoVal,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, Address, Bytes, BytesN,
+    Env, IntoVal, Symbol, SymbolStr, TryFromVal, Vec,
 };
 
 pub mod types;
@@ -29,12 +29,14 @@ pub use types::*;
 
 // ─── Cross-contract client interfaces ────────────────────────────────────────
 
+#[allow(dead_code)] // only the generated client is used
 #[soroban_sdk::contractclient(name = "RiskPoolClient")]
 trait IRiskPool {
     fn release_for_claim(env: Env, caller: Address, policy_id: u128);
     fn release_for_expiry(env: Env, caller: Address, policy_id: u128);
 }
 
+#[allow(dead_code)] // only the generated client is used
 #[soroban_sdk::contractclient(name = "PolicyEngineClient")]
 trait IPolicyEngine {
     fn get_policy(env: Env, policy_id: u128) -> parashield_policy_engine::Policy;
@@ -44,12 +46,13 @@ trait IPolicyEngine {
     fn expire_policy(env: Env, caller: Address, policy_id: u128);
 }
 
+#[allow(dead_code)] // only the generated client is used
 #[soroban_sdk::contractclient(name = "OracleVerifierClient")]
 trait IOracleVerifier {
     fn verify_trigger_fresh(
         env: Env,
         data_type: soroban_sdk::Symbol,
-        key: soroban_sdk::Symbol,
+        key: soroban_sdk::String,
         condition: parashield_oracle_verifier::TriggerCondition,
         max_age_seconds: u64,
     ) -> bool;
@@ -63,7 +66,9 @@ trait IOracleVerifier {
 // ─── Storage TTL ──────────────────────────────────────────────────────────────
 
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
-use parashield_common::{ADMIN_TRANSFER_TIMELOCK, MAX_ORACLE_VERIFY_BATCH, TTL_EXTEND_TO, TTL_THRESHOLD};
+use parashield_common::{
+    ADMIN_TRANSFER_TIMELOCK, MAX_ORACLE_VERIFY_BATCH, TTL_EXTEND_TO, TTL_THRESHOLD,
+};
 
 // ─── Batch processing ─────────────────────────────────────────────────────────
 
@@ -86,16 +91,16 @@ enum StorageKey {
     PolicyEngine,
     RiskPool,
     OracleVerifier,
-    StalenessThreshold,  // u64 — max acceptable oracle data age in seconds
+    StalenessThreshold, // u64 — max acceptable oracle data age in seconds
     Claim(u128),
-    PolicyClaim(u128),   // policy_id → claim_id (one claim per policy)
+    PolicyClaim(u128), // policy_id → claim_id (one claim per policy)
     NextClaimId,
     /// Queue of claim IDs awaiting processing.
     /// Invariant: a `claim_id` is in `PendingClaims` if and only if its
     /// `Claim.status == ClaimStatus::Pending` (no duplicates, FIFO order).
-    PendingClaims,       // Vec<u128>
-    Keeper(Address),     // keeper whitelist: address → bool
-    Paused,              // bool — emergency pause state
+    PendingClaims, // Vec<u128>
+    Keeper(Address), // keeper whitelist: address → bool
+    Paused,          // bool — emergency pause state
     /// Proposed next admin awaiting `accept_admin` (issue #356).
     PendingAdmin,
     /// Ledger timestamp (u64) at which `PendingAdmin` was set, used to enforce
@@ -168,26 +173,26 @@ pub const MAX_EVIDENCE_FILES: u32 = 10;
 #[repr(u32)]
 pub enum Error {
     AlreadyInitialized = 1,
-    NotInitialized     = 2,
-    Unauthorized       = 3,
-    ClaimNotFound      = 4,
-    PolicyNotActive    = 5,
-    AlreadyClaimed     = 6,
-    AlreadyProcessed   = 7,
-    InvalidAddress     = 8,
-    Paused             = 9,
-    PolicyExpired      = 10,
-    InvalidVersion     = 11,
-    NotGuardian          = 12,
+    NotInitialized = 2,
+    Unauthorized = 3,
+    ClaimNotFound = 4,
+    PolicyNotActive = 5,
+    AlreadyClaimed = 6,
+    AlreadyProcessed = 7,
+    InvalidAddress = 8,
+    Paused = 9,
+    PolicyExpired = 10,
+    InvalidVersion = 11,
+    NotGuardian = 12,
     AlreadyApprovedAction = 13,
-    NoPendingUpgrade     = 14,
-    InvalidThreshold     = 15,
+    NoPendingUpgrade = 14,
+    InvalidThreshold = 15,
     AdminTimelockNotExpired = 16,
-    NotEscalatable       = 17,
+    NotEscalatable = 17,
     InvalidThresholdValue = 18,
     /// A `submit_claim` arrived after `end_time + claim_deadline` had elapsed,
     /// so the window to file a claim for the triggering event has closed.
-    ClaimDeadlinePassed  = 19,
+    ClaimDeadlinePassed = 19,
     /// Payout delay has not yet elapsed — the claim cannot be settled now.
     PayoutDelayNotElapsed = 20,
     /// Identity verification required for this claim category but not verified.
@@ -339,7 +344,6 @@ pub struct ClaimsProcessor;
 
 #[contractimpl]
 impl ClaimsProcessor {
-
     // ── Lifecycle ────────────────────────────────────────────────────────────
 
     /// One-time initialisation. Links the contract to `policy_engine`, `risk_pool`, and
@@ -363,19 +367,40 @@ impl ClaimsProcessor {
         Self::validate_stellar_address(&env, &policy_engine);
         Self::validate_stellar_address(&env, &risk_pool);
         Self::validate_stellar_address(&env, &oracle_verifier);
-        
-        env.storage().instance().set(&StorageKey::Initialized, &true);
+
+        env.storage()
+            .instance()
+            .set(&StorageKey::Initialized, &true);
         env.storage().instance().set(&StorageKey::Admin, &admin);
-        env.storage().instance().set(&StorageKey::PolicyEngine, &policy_engine);
-        env.storage().instance().set(&StorageKey::RiskPool, &risk_pool);
-        env.storage().instance().set(&StorageKey::OracleVerifier, &oracle_verifier);
-        env.storage().instance().set(&StorageKey::StalenessThreshold, &staleness_threshold);
-        env.storage().instance().set(&StorageKey::NextClaimId, &1u128);
-        env.storage().instance().set(&StorageKey::PendingClaims, &Vec::<u128>::new(&env));
+        env.storage()
+            .instance()
+            .set(&StorageKey::PolicyEngine, &policy_engine);
+        env.storage()
+            .instance()
+            .set(&StorageKey::RiskPool, &risk_pool);
+        env.storage()
+            .instance()
+            .set(&StorageKey::OracleVerifier, &oracle_verifier);
+        env.storage()
+            .instance()
+            .set(&StorageKey::StalenessThreshold, &staleness_threshold);
+        env.storage()
+            .instance()
+            .set(&StorageKey::NextClaimId, &1u128);
+        env.storage()
+            .instance()
+            .set(&StorageKey::PendingClaims, &Vec::<u128>::new(&env));
         env.storage().instance().set(&StorageKey::Paused, &false);
-        env.storage().instance().set(&StorageKey::ClaimDeadline, &DEFAULT_CLAIM_DEADLINE);
-        env.storage().instance().set(&StorageKey::EscalationThreshold, &DEFAULT_ESCALATION_THRESHOLD);
-        env.storage().instance().set(&StorageKey::DisputeWindow, &DEFAULT_DISPUTE_WINDOW);
+        env.storage()
+            .instance()
+            .set(&StorageKey::ClaimDeadline, &DEFAULT_CLAIM_DEADLINE);
+        env.storage().instance().set(
+            &StorageKey::EscalationThreshold,
+            &DEFAULT_ESCALATION_THRESHOLD,
+        );
+        env.storage()
+            .instance()
+            .set(&StorageKey::DisputeWindow, &DEFAULT_DISPUTE_WINDOW);
 
         env.events().publish(
             (Symbol::new(&env, "initialized"),),
@@ -404,12 +429,16 @@ impl ClaimsProcessor {
     pub fn add_keeper(env: Env, admin: Address, keeper: Address) {
         Self::require_admin(&env, &admin);
         Self::validate_stellar_address(&env, &keeper);
-        env.storage().persistent().set(&StorageKey::Keeper(keeper.clone()), &true);
-        env.storage().persistent().extend_ttl(&StorageKey::Keeper(keeper.clone()), TTL_THRESHOLD, TTL_EXTEND_TO);
-        env.events().publish(
-            (Symbol::new(&env, "keeper_added"),),
-            keeper,
+        env.storage()
+            .persistent()
+            .set(&StorageKey::Keeper(keeper.clone()), &true);
+        env.storage().persistent().extend_ttl(
+            &StorageKey::Keeper(keeper.clone()),
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
         );
+        env.events()
+            .publish((Symbol::new(&env, "keeper_added"),), keeper);
     }
 
     /// Admin-only: revoke a keeper's settlement authority.
@@ -421,16 +450,17 @@ impl ClaimsProcessor {
     /// unknown address is a no-op either way.
     pub fn remove_keeper(env: Env, admin: Address, keeper: Address) {
         Self::require_admin(&env, &admin);
-        env.storage().persistent().remove(&StorageKey::Keeper(keeper.clone()));
-        env.events().publish(
-            (Symbol::new(&env, "keeper_removed"),),
-            keeper,
-        );
+        env.storage()
+            .persistent()
+            .remove(&StorageKey::Keeper(keeper.clone()));
+        env.events()
+            .publish((Symbol::new(&env, "keeper_removed"),), keeper);
     }
 
     /// Whether `keeper` is currently authorized to settle claims.
     pub fn is_keeper(env: Env, keeper: Address) -> bool {
-        env.storage().persistent()
+        env.storage()
+            .persistent()
             .get(&StorageKey::Keeper(keeper))
             .unwrap_or(false)
     }
@@ -467,17 +497,19 @@ impl ClaimsProcessor {
 
         // CONSISTENCY FIX (issue #818): Validate claim type is registered
         // Get the policy to retrieve its product category and validate it
-        let policy_engine: Address = env.storage().instance()
+        let policy_engine: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::PolicyEngine)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-        let policy = PolicyEngineClient::new(&env, &policy_engine)
-            .get_policy(&policy_id);
-        let product = PolicyEngineClient::new(&env, &policy_engine)
-            .get_product(&policy.product_id);
+        let policy = PolicyEngineClient::new(&env, &policy_engine).get_policy(&policy_id);
+        let product = PolicyEngineClient::new(&env, &policy_engine).get_product(&policy.product_id);
 
         // Validate the product category is a registered claim type
         let category = product.category;
-        if category == Symbol::new(&env, "") || !Self::is_claim_type_registered(env.clone(), category) {
+        if category == Symbol::new(&env, "")
+            || !Self::is_claim_type_registered(env.clone(), category)
+        {
             panic_with_error!(&env, Error::InvalidClaimType);
         }
 
@@ -508,7 +540,9 @@ impl ClaimsProcessor {
 
         let claim_id = Self::file_claim(&env, &claimant, policy_id);
         env.storage().persistent().set(&ref_key, &claim_id);
-        env.storage().persistent().extend_ttl(&ref_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&ref_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         claim_id
     }
@@ -521,7 +555,9 @@ impl ClaimsProcessor {
         }
         let key = StorageKey::RegisteredClaimType(claim_type);
         env.storage().persistent().set(&key, &true);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
     /// Check if a claim type is registered (issue #734).
@@ -542,7 +578,9 @@ impl ClaimsProcessor {
         Self::require_not_admin(&env, &claimant);
         Self::require_not_zero_address(&env, &claimant);
 
-        if claim_type == Symbol::new(&env, "") || !Self::is_claim_type_registered(env.clone(), claim_type) {
+        if claim_type == Symbol::new(&env, "")
+            || !Self::is_claim_type_registered(env.clone(), claim_type)
+        {
             panic_with_error!(&env, Error::InvalidClaimType);
         }
 
@@ -560,20 +598,24 @@ impl ClaimsProcessor {
     /// copies of them.
     fn file_claim(env: &Env, claimant: &Address, policy_id: u128) -> u128 {
         // Guard: one claim per policy
-        if env.storage().persistent().has(&StorageKey::PolicyClaim(policy_id)) {
+        if env
+            .storage()
+            .persistent()
+            .has(&StorageKey::PolicyClaim(policy_id))
+        {
             panic_with_error!(env, Error::AlreadyClaimed);
         }
 
         // Verify policy is Active via Policy Engine
-        let policy_engine: Address = env.storage().instance()
+        let policy_engine: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::PolicyEngine)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
-        let policy = PolicyEngineClient::new(env, &policy_engine)
-            .get_policy(&policy_id);
+        let policy = PolicyEngineClient::new(env, &policy_engine).get_policy(&policy_id);
 
         // Validate claim type / product category is non-empty (issue #734)
-        let product = PolicyEngineClient::new(env, &policy_engine)
-            .get_product(&policy.product_id);
+        let product = PolicyEngineClient::new(env, &policy_engine).get_product(&policy.product_id);
         if product.category == Symbol::new(env, "") {
             panic_with_error!(env, Error::InvalidClaimType);
         }
@@ -603,7 +645,7 @@ impl ClaimsProcessor {
         if now < policy.start_time {
             panic_with_error!(env, Error::ClaimOutsideCoveragePeriod);
         }
-        
+
         // Issue #625: reject submissions that are too far in the future
         // relative to the current ledger time. A scheduled policy whose
         // `start_time` is far ahead has no observable trigger yet, so a claim
@@ -634,9 +676,11 @@ impl ClaimsProcessor {
             }
         }
         env.storage().persistent().set(&last_claim_key, &now);
-        env.storage().persistent().extend_ttl(&last_claim_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&last_claim_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
-        let claim_id   = Self::next_claim_id(env);
+        let claim_id = Self::next_claim_id(env);
 
         // Issue #855: snapshot the claimant's history as it stood *before*
         // this submission. `evaluate_fraud`'s rules (rate / burst / coverage
@@ -653,13 +697,7 @@ impl ClaimsProcessor {
         let burst_window = Self::fraud_config(env)
             .map(|c| c.burst_window_secs)
             .unwrap_or(0);
-        Self::update_claimant_history(
-            env,
-            claimant,
-            now,
-            policy.coverage_amount,
-            burst_window,
-        );
+        Self::update_claimant_history(env, claimant, now, policy.coverage_amount, burst_window);
 
         // Issue #437: score this submission against the configured fraud
         // rules, using the pre-submission history snapshot above — not the
@@ -670,7 +708,13 @@ impl ClaimsProcessor {
         // looks exactly as it did before the call. In `FlagOnly` mode a
         // FraudRecord is persisted and the claim proceeds. When no config is
         // set, this is a no-op.
-        Self::evaluate_fraud(env, claim_id, claimant, policy.coverage_amount, &history_before);
+        Self::evaluate_fraud(
+            env,
+            claim_id,
+            claimant,
+            policy.coverage_amount,
+            &history_before,
+        );
 
         let claim = Claim {
             id: claim_id,
@@ -691,15 +735,32 @@ impl ClaimsProcessor {
             verification_type: None,
             verification_time: None,
         };
-        env.storage().persistent().set(&StorageKey::Claim(claim_id), &claim);
-        env.storage().persistent().extend_ttl(&StorageKey::Claim(claim_id), TTL_THRESHOLD, TTL_EXTEND_TO);
-        env.storage().persistent().set(&StorageKey::PolicyClaim(policy_id), &claim_id);
-        env.storage().persistent().extend_ttl(&StorageKey::PolicyClaim(policy_id), TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::Claim(claim_id), &claim);
+        env.storage().persistent().extend_ttl(
+            &StorageKey::Claim(claim_id),
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
+        );
+        env.storage()
+            .persistent()
+            .set(&StorageKey::PolicyClaim(policy_id), &claim_id);
+        env.storage().persistent().extend_ttl(
+            &StorageKey::PolicyClaim(policy_id),
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
+        );
 
-        let mut pending: Vec<u128> = env.storage().instance()
-            .get(&StorageKey::PendingClaims).unwrap_or_else(|| Vec::new(env));
+        let mut pending: Vec<u128> = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingClaims)
+            .unwrap_or_else(|| Vec::new(env));
         pending.push_back(claim_id);
-        env.storage().instance().set(&StorageKey::PendingClaims, &pending);
+        env.storage()
+            .instance()
+            .set(&StorageKey::PendingClaims, &pending);
 
         env.events().publish(
             (Symbol::new(env, "claim_submitted"),),
@@ -748,11 +809,7 @@ impl ClaimsProcessor {
                 claim_type.to_val(),
             ];
 
-            match env.try_invoke_contract::<u128, soroban_sdk::Error>(
-                &this,
-                &fn_name,
-                args,
-            ) {
+            match env.try_invoke_contract::<u128, soroban_sdk::Error>(&this, &fn_name, args) {
                 Ok(Ok(claim_id)) => {
                     claim_ids.push_back(claim_id);
                 }
@@ -765,10 +822,7 @@ impl ClaimsProcessor {
 
         env.events().publish(
             (Symbol::new(&env, "batch_claims_submitted"),),
-            BatchClaimsSubmitted {
-                claimant,
-                count,
-            },
+            BatchClaimsSubmitted { claimant, count },
         );
 
         claim_ids
@@ -807,7 +861,9 @@ impl ClaimsProcessor {
     ) -> ClaimResult {
         Self::require_keeper(&env, &keeper);
         Self::require_not_paused(&env);
-        let mut claim: Claim = env.storage().persistent()
+        let mut claim: Claim = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
 
@@ -818,11 +874,12 @@ impl ClaimsProcessor {
             return ClaimResult::AlreadyProcessed;
         }
 
-        let policy_engine: Address = env.storage().instance()
+        let policy_engine: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::PolicyEngine)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-        let policy = PolicyEngineClient::new(&env, &policy_engine)
-            .get_policy(&claim.policy_id);
+        let policy = PolicyEngineClient::new(&env, &policy_engine).get_policy(&claim.policy_id);
 
         // The claim/policy CoverageMismatch guard (#589) runs first thing in
         // `evaluate_and_settle`, shared with `auto_process` and
@@ -838,7 +895,9 @@ impl ClaimsProcessor {
         claim_id: u128,
         partial_payout_bps: Option<u32>,
     ) -> ClaimResult {
-        let mut claim: Claim = env.storage().persistent()
+        let mut claim: Claim = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(env, Error::ClaimNotFound));
 
@@ -846,11 +905,12 @@ impl ClaimsProcessor {
             return ClaimResult::AlreadyProcessed;
         }
 
-        let policy_engine: Address = env.storage().instance()
+        let policy_engine: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::PolicyEngine)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
-        let policy = PolicyEngineClient::new(env, &policy_engine)
-            .get_policy(&claim.policy_id);
+        let policy = PolicyEngineClient::new(env, &policy_engine).get_policy(&claim.policy_id);
 
         // Keep a corrupted claim from aborting the other items in a direct
         // batch. Single-claim and auto-processing paths retain the typed
@@ -894,10 +954,7 @@ impl ClaimsProcessor {
 
         env.events().publish(
             (Symbol::new(&env, "batch_claims_processed"),),
-            BatchClaimsProcessed {
-                keeper,
-                count,
-            },
+            BatchClaimsProcessed { keeper, count },
         );
 
         results
@@ -931,10 +988,7 @@ impl ClaimsProcessor {
 
         env.events().publish(
             (Symbol::new(&env, "batch_claims_processed"),),
-            BatchClaimsProcessed {
-                keeper,
-                count,
-            },
+            BatchClaimsProcessed { keeper, count },
         );
 
         results
@@ -1027,7 +1081,7 @@ impl ClaimsProcessor {
         // Batch verify all readings in ONE cross-contract call
         let results = Self::batch_verify_oracle_readings(env.clone(), queries.clone());
 
-        let mut trigger_met = if require_all { true } else { false };
+        let mut trigger_met = require_all;
         for i in 0..results.len() {
             let r = results.get_unchecked(i);
             if require_all {
@@ -1052,9 +1106,14 @@ impl ClaimsProcessor {
             },
         );
 
-        Self::settle_claim_with_trigger_result(&env, &mut claim, &policy, trigger_met, partial_payout_bps)
+        Self::settle_claim_with_trigger_result(
+            &env,
+            &mut claim,
+            &policy,
+            trigger_met,
+            partial_payout_bps,
+        )
     }
-
 
     /// Keeper-triggered automatic processing — no prior `submit_claim` needed.
     /// This is the primary flow for parametric insurance.
@@ -1080,26 +1139,42 @@ impl ClaimsProcessor {
         // SECURITY FIX: Rate limiting to prevent spam attacks on auto_process
         // Check if this policy was recently processed and reject if within cooldown window
         let now = env.ledger().timestamp();
-        let cooldown_secs: u64 = env.storage().instance()
+        let cooldown_secs: u64 = env
+            .storage()
+            .instance()
             .get(&StorageKey::AutoProcessCooldown)
             .unwrap_or(300); // Default: 5 minutes between calls
-        
-        if let Some(last_processed) = env.storage().persistent()
-            .get::<_, u64>(&StorageKey::AutoProcessLastTime(policy_id)) {
+
+        if let Some(last_processed) = env
+            .storage()
+            .persistent()
+            .get::<_, u64>(&StorageKey::AutoProcessLastTime(policy_id))
+        {
             if now < last_processed.saturating_add(cooldown_secs) {
                 panic_with_error!(env, Error::RateLimitExceeded);
             }
         }
-        
+
         // ─── IDEMPOTENCY GUARD ───
         // Check if an evaluation record already exists for this policy in our storage.
         // This guard runs BEFORE updating AutoProcessLastTime (#786, #832) so that a call
         // that returns AlreadyProcessed does not consume the cooldown window.
-        if env.storage().persistent().has(&StorageKey::PolicyClaim(policy_id)) {
-            let existing_claim_id: u128 = env.storage().persistent()
-                .get(&StorageKey::PolicyClaim(policy_id)).unwrap();
+        if env
+            .storage()
+            .persistent()
+            .has(&StorageKey::PolicyClaim(policy_id))
+        {
+            let existing_claim_id: u128 = env
+                .storage()
+                .persistent()
+                .get(&StorageKey::PolicyClaim(policy_id))
+                .unwrap();
 
-            if let Some(existing_claim) = env.storage().persistent().get::<StorageKey, Claim>(&StorageKey::Claim(existing_claim_id)) {
+            if let Some(existing_claim) = env
+                .storage()
+                .persistent()
+                .get::<StorageKey, Claim>(&StorageKey::Claim(existing_claim_id))
+            {
                 if existing_claim.status != ClaimStatus::Pending {
                     return ClaimResult::AlreadyProcessed;
                 }
@@ -1110,14 +1185,16 @@ impl ClaimsProcessor {
         // idempotency guard so rejected/AlreadyProcessed calls do not consume
         // the cooldown window (#786, #832). Written before cross-contract calls
         // to maintain the checks-effects-interactions pattern.
-        env.storage().persistent()
+        env.storage()
+            .persistent()
             .set(&StorageKey::AutoProcessLastTime(policy_id), &now);
 
-        let policy_engine: Address = env.storage().instance()
+        let policy_engine: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::PolicyEngine)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
-        let policy = PolicyEngineClient::new(env, &policy_engine)
-            .get_policy(&policy_id);
+        let policy = PolicyEngineClient::new(env, &policy_engine).get_policy(&policy_id);
 
         if policy.coverage_amount <= 0 {
             panic_with_error!(env, Error::InvalidClaimAmount);
@@ -1125,10 +1202,12 @@ impl ClaimsProcessor {
 
         // Idempotency: check current policy status from down-stream contract
         match policy.status {
-            parashield_policy_engine::PolicyStatus::Claimed    => return ClaimResult::AlreadyClaimed,
-            parashield_policy_engine::PolicyStatus::Expired    => return ClaimResult::Expired,
-            parashield_policy_engine::PolicyStatus::Cancelled  => return ClaimResult::PolicyNotActive,
-            parashield_policy_engine::PolicyStatus::Active     => {}
+            parashield_policy_engine::PolicyStatus::Claimed => return ClaimResult::AlreadyClaimed,
+            parashield_policy_engine::PolicyStatus::Expired => return ClaimResult::Expired,
+            parashield_policy_engine::PolicyStatus::Cancelled => {
+                return ClaimResult::PolicyNotActive
+            }
+            parashield_policy_engine::PolicyStatus::Active => {}
         }
 
         // Block premature expiry until the post-expiry claim submission window
@@ -1136,7 +1215,9 @@ impl ClaimsProcessor {
         // with late claims filed inside `[end_time, end_time + claim_deadline]` (#1004).
         let expiry_cutoff = policy.end_time.saturating_add(Self::claim_deadline(env));
         if policy.end_time > 0 && now > expiry_cutoff {
-            let risk_pool: Address = env.storage().instance()
+            let risk_pool: Address = env
+                .storage()
+                .instance()
                 .get(&StorageKey::RiskPool)
                 .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
             PolicyEngineClient::new(env, &policy_engine)
@@ -1151,9 +1232,15 @@ impl ClaimsProcessor {
         }
 
         // Create or get the internal claim record
-        let claim_id = if env.storage().persistent().has(&StorageKey::PolicyClaim(policy_id)) {
-            env.storage().persistent()
-                .get(&StorageKey::PolicyClaim(policy_id)).unwrap()
+        let claim_id = if env
+            .storage()
+            .persistent()
+            .has(&StorageKey::PolicyClaim(policy_id))
+        {
+            env.storage()
+                .persistent()
+                .get(&StorageKey::PolicyClaim(policy_id))
+                .unwrap()
         } else {
             let cid = Self::next_claim_id(env);
             let claim = Claim {
@@ -1175,16 +1262,33 @@ impl ClaimsProcessor {
                 verification_type: None,
                 verification_time: None,
             };
-            env.storage().persistent().set(&StorageKey::Claim(cid), &claim);
-            env.storage().persistent().extend_ttl(&StorageKey::Claim(cid), TTL_THRESHOLD, TTL_EXTEND_TO);
-            env.storage().persistent().set(&StorageKey::PolicyClaim(policy_id), &cid);
-            env.storage().persistent().extend_ttl(&StorageKey::PolicyClaim(policy_id), TTL_THRESHOLD, TTL_EXTEND_TO);
+            env.storage()
+                .persistent()
+                .set(&StorageKey::Claim(cid), &claim);
+            env.storage().persistent().extend_ttl(
+                &StorageKey::Claim(cid),
+                TTL_THRESHOLD,
+                TTL_EXTEND_TO,
+            );
+            env.storage()
+                .persistent()
+                .set(&StorageKey::PolicyClaim(policy_id), &cid);
+            env.storage().persistent().extend_ttl(
+                &StorageKey::PolicyClaim(policy_id),
+                TTL_THRESHOLD,
+                TTL_EXTEND_TO,
+            );
 
             // Make the new claim visible to batch processors and monitoring.
-            let mut pending: Vec<u128> = env.storage().instance()
-                .get(&StorageKey::PendingClaims).unwrap_or_else(|| Vec::new(env));
+            let mut pending: Vec<u128> = env
+                .storage()
+                .instance()
+                .get(&StorageKey::PendingClaims)
+                .unwrap_or_else(|| Vec::new(env));
             pending.push_back(cid);
-            env.storage().instance().set(&StorageKey::PendingClaims, &pending);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingClaims, &pending);
 
             // Emit claim_submitted event for off-chain indexing
             env.events().publish(
@@ -1200,8 +1304,11 @@ impl ClaimsProcessor {
             cid
         };
 
-        let mut claim: Claim = env.storage().persistent()
-            .get(&StorageKey::Claim(claim_id)).unwrap();
+        let mut claim: Claim = env
+            .storage()
+            .persistent()
+            .get(&StorageKey::Claim(claim_id))
+            .unwrap();
         if claim.status != ClaimStatus::Pending {
             return ClaimResult::AlreadyProcessed;
         }
@@ -1240,66 +1347,79 @@ impl ClaimsProcessor {
         if limit == 0 {
             panic_with_error!(&env, Error::InvalidInput);
         }
-        
+
         // FAIRNESS FIX: Get pending claims list - maintained in FIFO order
-        let mut pending: Vec<u128> = env.storage().instance()
+        let pending: Vec<u128> = env
+            .storage()
+            .instance()
             .get(&StorageKey::PendingClaims)
             .unwrap_or_else(|| Vec::new(&env));
-        
-        let effective_limit = if limit > MAX_BATCH_SIZE { MAX_BATCH_SIZE } else { limit };
+
+        let effective_limit = if limit > MAX_BATCH_SIZE {
+            MAX_BATCH_SIZE
+        } else {
+            limit
+        };
         // The queue is maintained in FIFO order. For a one-claim request,
         // preserve that order without reading and sorting the whole queue.
         let sorted_pending = if effective_limit == 1 {
             pending.clone()
         } else {
-        // FAIRNESS FIX: Sort claims by submission time to ensure true FIFO processing.
-        // Even if the pending queue gets slightly out of order (due to concurrent 
-        // submissions or manual queue manipulation), this ensures oldest claims 
-        // are always processed first.
-        let mut claim_timestamps: Vec<(u128, u64)> = Vec::new(&env);
-        for i in 0..pending.len() {
-            let claim_id = pending.get_unchecked(i);
-            if let Some(claim) = env.storage().persistent().get::<_, Claim>(&StorageKey::Claim(claim_id)) {
-                claim_timestamps.push_back((claim_id, claim.submitted_at));
+            // FAIRNESS FIX: Sort claims by submission time to ensure true FIFO processing.
+            // Even if the pending queue gets slightly out of order (due to concurrent
+            // submissions or manual queue manipulation), this ensures oldest claims
+            // are always processed first.
+            let mut claim_timestamps: Vec<(u128, u64)> = Vec::new(&env);
+            for i in 0..pending.len() {
+                let claim_id = pending.get_unchecked(i);
+                if let Some(claim) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, Claim>(&StorageKey::Claim(claim_id))
+                {
+                    claim_timestamps.push_back((claim_id, claim.submitted_at));
+                }
             }
-        }
-        
-        // Sort by timestamp (ascending - oldest first) using insertion sort (#784).
-        // Insertion sort is O(n) on nearly-sorted data (the common case — claims
-        // are appended in submission order) and avoids the O(n²) worst case of the
-        // previous bubble sort that could exhaust the Soroban instruction budget on
-        // large queues.
-        //
-        // Ordering key is `(submitted_at, claim_id)`. Claims submitted in the
-        // same ledger share a `submitted_at`, so the timestamp alone leaves
-        // their relative order up to whatever position they happen to hold in
-        // the queue. `claim_id` is allocated from a monotonically increasing
-        // counter (`next_claim_id`), so using it as the tie-breaker yields a
-        // total, deterministic order that matches true submission order.
-        let len = claim_timestamps.len();
-        for i in 1..len {
-            let key = claim_timestamps.get_unchecked(i);
-            let mut j = i;
-            while j > 0 && Self::claim_sorts_after(&claim_timestamps.get_unchecked(j - 1), &key) {
-                let prev = claim_timestamps.get_unchecked(j - 1);
-                claim_timestamps.set(j, prev);
-                j -= 1;
+
+            // Sort by timestamp (ascending - oldest first) using insertion sort (#784).
+            // Insertion sort is O(n) on nearly-sorted data (the common case — claims
+            // are appended in submission order) and avoids the O(n²) worst case of the
+            // previous bubble sort that could exhaust the Soroban instruction budget on
+            // large queues.
+            //
+            // Ordering key is `(submitted_at, claim_id)`. Claims submitted in the
+            // same ledger share a `submitted_at`, so the timestamp alone leaves
+            // their relative order up to whatever position they happen to hold in
+            // the queue. `claim_id` is allocated from a monotonically increasing
+            // counter (`next_claim_id`), so using it as the tie-breaker yields a
+            // total, deterministic order that matches true submission order.
+            let len = claim_timestamps.len();
+            for i in 1..len {
+                let key = claim_timestamps.get_unchecked(i);
+                let mut j = i;
+                while j > 0 && Self::claim_sorts_after(&claim_timestamps.get_unchecked(j - 1), &key)
+                {
+                    let prev = claim_timestamps.get_unchecked(j - 1);
+                    claim_timestamps.set(j, prev);
+                    j -= 1;
+                }
+                claim_timestamps.set(j, key);
             }
-            claim_timestamps.set(j, key);
-        }
-        
-        // Rebuild pending queue in correct FIFO order
-        let mut sorted_pending: Vec<u128> = Vec::new(&env);
-        for i in 0..claim_timestamps.len() {
-            let (claim_id, _) = claim_timestamps.get_unchecked(i);
-            sorted_pending.push_back(claim_id);
-        }
-        
-        // Update storage with sorted order
-        env.storage().instance().set(&StorageKey::PendingClaims, &sorted_pending);
+
+            // Rebuild pending queue in correct FIFO order
+            let mut sorted_pending: Vec<u128> = Vec::new(&env);
+            for i in 0..claim_timestamps.len() {
+                let (claim_id, _) = claim_timestamps.get_unchecked(i);
+                sorted_pending.push_back(claim_id);
+            }
+
+            // Update storage with sorted order
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingClaims, &sorted_pending);
             sorted_pending
         };
-        
+
         let mut results: Vec<(u128, ClaimResult)> = Vec::new(&env);
         let process_count = if sorted_pending.len() < effective_limit {
             sorted_pending.len()
@@ -1319,14 +1439,15 @@ impl ClaimsProcessor {
             // Pre-check: skip claims that are no longer Pending without
             // spending work on them, and isolate CoverageMismatch (#828, #993)
             // so one corrupted claim never aborts the rest of the batch.
-            let claim_opt: Option<Claim> = env.storage().persistent()
-                .get(&StorageKey::Claim(claim_id));
+            let claim_opt: Option<Claim> =
+                env.storage().persistent().get(&StorageKey::Claim(claim_id));
             let policy_id = match &claim_opt {
                 None => continue,
                 Some(c) if c.status != ClaimStatus::Pending => continue,
                 Some(c) if c.processed_at.is_some() => continue,
                 Some(c) => {
-                    let policy = PolicyEngineClient::new(&env, &policy_engine).get_policy(&c.policy_id);
+                    let policy =
+                        PolicyEngineClient::new(&env, &policy_engine).get_policy(&c.policy_id);
                     if c.coverage_amount != policy.coverage_amount {
                         continue;
                     }
@@ -1336,10 +1457,9 @@ impl ClaimsProcessor {
 
             let result = Self::auto_process_inner(&env, policy_id, None);
             results.push_back((claim_id, result.clone()));
-            
+
             // Emit individual claim processed event for tracking specific outcomes
-            let claim: Option<Claim> = env.storage().persistent()
-                .get(&StorageKey::Claim(claim_id));
+            let claim: Option<Claim> = env.storage().persistent().get(&StorageKey::Claim(claim_id));
             if let Some(c) = claim {
                 let trigger_met = match &result {
                     ClaimResult::Paid => true,
@@ -1371,11 +1491,11 @@ impl ClaimsProcessor {
         if !(MIN_DISPUTE_WINDOW..=MAX_DISPUTE_WINDOW).contains(&seconds) {
             panic_with_error!(&env, Error::InvalidDisputeWindow);
         }
-        env.storage().instance().set(&StorageKey::DisputeWindow, &seconds);
-        env.events().publish(
-            (Symbol::new(&env, "dispute_window_updated"),),
-            seconds,
-        );
+        env.storage()
+            .instance()
+            .set(&StorageKey::DisputeWindow, &seconds);
+        env.events()
+            .publish((Symbol::new(&env, "dispute_window_updated"),), seconds);
     }
 
     /// Return the configured dispute window in seconds.
@@ -1393,12 +1513,16 @@ impl ClaimsProcessor {
         if deadline <= now {
             panic_with_error!(&env, Error::InvalidDisputeDeadline);
         }
-        let _claim: Claim = env.storage().persistent()
+        let _claim: Claim = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
         let key = StorageKey::ClaimDisputeDeadline(claim_id);
         env.storage().persistent().set(&key, &deadline);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
         env.events().publish(
             (Symbol::new(&env, "dispute_deadline_set"),),
             (claim_id, deadline),
@@ -1407,12 +1531,17 @@ impl ClaimsProcessor {
 
     /// Retrieve the explicit dispute deadline for a claim if configured (issue #740).
     pub fn get_dispute_deadline(env: Env, claim_id: u128) -> Option<u64> {
-        env.storage().persistent().get(&StorageKey::ClaimDisputeDeadline(claim_id))
+        env.storage()
+            .persistent()
+            .get(&StorageKey::ClaimDisputeDeadline(claim_id))
     }
 
     /// Return the timestamp of a claimant's last submitted claim (issue #737).
     pub fn get_user_last_claim(env: Env, claimant: Address) -> u64 {
-        env.storage().persistent().get(&StorageKey::UserLastClaim(claimant)).unwrap_or(0)
+        env.storage()
+            .persistent()
+            .get(&StorageKey::UserLastClaim(claimant))
+            .unwrap_or(0)
     }
 
     /// Escalate a Pending or Rejected claim to Disputed status.
@@ -1423,18 +1552,21 @@ impl ClaimsProcessor {
     pub fn dispute_claim(env: Env, caller: Address, claim_id: u128, reason: soroban_sdk::Symbol) {
         caller.require_auth();
         Self::require_not_paused(&env);
-        let mut claim: Claim = env.storage().persistent()
+        let mut claim: Claim = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
-        
+
         // SECURITY FIX: Verify caller is either the claimant or the policy holder.
         // Get the policy to check the policyholder address.
-        let policy_engine: Address = env.storage().instance()
+        let policy_engine: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::PolicyEngine)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-        let policy = PolicyEngineClient::new(&env, &policy_engine)
-            .get_policy(&claim.policy_id);
-        
+        let policy = PolicyEngineClient::new(&env, &policy_engine).get_policy(&claim.policy_id);
+
         // Only the claimant or the policyholder can dispute a claim
         if caller != claim.claimant && caller != policy.policyholder {
             panic_with_error!(&env, Error::Unauthorized);
@@ -1451,7 +1583,11 @@ impl ClaimsProcessor {
 
         // Validate custom dispute deadline if set (issue #740)
         let now = env.ledger().timestamp();
-        if let Some(deadline) = env.storage().persistent().get::<_, u64>(&StorageKey::ClaimDisputeDeadline(claim_id)) {
+        if let Some(deadline) = env
+            .storage()
+            .persistent()
+            .get::<_, u64>(&StorageKey::ClaimDisputeDeadline(claim_id))
+        {
             if now > deadline {
                 panic_with_error!(&env, Error::DisputeWindowExpired);
             }
@@ -1465,7 +1601,8 @@ impl ClaimsProcessor {
                 }
             }
         }
-        let reason_str: Result<SymbolStr, _> = SymbolStr::try_from_val(&env, &reason.to_symbol_val());
+        let reason_str: Result<SymbolStr, _> =
+            SymbolStr::try_from_val(&env, &reason.to_symbol_val());
         let len = match reason_str {
             Ok(s) => s.len(),
             Err(_) => panic_with_error!(&env, Error::DisputeReasonTooLong),
@@ -1509,27 +1646,29 @@ impl ClaimsProcessor {
     pub fn resolve_dispute(env: Env, admin: Address, claim_id: u128) {
         Self::require_admin(&env, &admin);
         Self::require_not_paused(&env);
-        
-        let mut claim: Claim = env.storage().persistent()
+
+        let mut claim: Claim = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
-        
+
         // Only Disputed claims can be resolved
         if claim.status != ClaimStatus::Disputed {
             panic_with_error!(&env, Error::AlreadyProcessed);
         }
-        
+
         // Clear dispute and return to Pending status
         claim.status = ClaimStatus::Pending;
         claim.dispute_reason = None;
-        
+
         let claim_key = StorageKey::Claim(claim_id);
         env.storage().persistent().set(&claim_key, &claim);
         Self::extend_claim_ttl(&env, &claim_key);
-        
+
         // Re-add the claim to the pending queue for re-processing (idempotent)
         Self::add_to_pending(&env, claim_id);
-        
+
         env.events().publish(
             (Symbol::new(&env, "claim_resolved"),),
             ClaimResolved {
@@ -1542,7 +1681,9 @@ impl ClaimsProcessor {
     /// Explicitly reject a claim and emit a claim_rejected event with reason code (#695).
     pub fn reject_claim(env: Env, admin: Address, claim_id: u128, reason: Symbol) {
         Self::require_admin(&env, &admin);
-        let mut claim: Claim = env.storage().persistent()
+        let mut claim: Claim = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
         claim.status = ClaimStatus::Rejected;
@@ -1561,14 +1702,16 @@ impl ClaimsProcessor {
 
     /// Return the `Claim` record for the given `claim_id`. Panics with `ClaimNotFound` if it does not exist.
     pub fn get_claim(env: Env, claim_id: u128) -> Claim {
-        env.storage().persistent()
+        env.storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound))
     }
 
     /// Return the claim ID associated with `policy_id`, or `None` if no claim has been filed.
     pub fn get_claim_id_for_policy(env: Env, policy_id: u128) -> Option<u128> {
-        env.storage().persistent()
+        env.storage()
+            .persistent()
             .get(&StorageKey::PolicyClaim(policy_id))
     }
 
@@ -1602,7 +1745,7 @@ impl ClaimsProcessor {
         }
 
         let mut claim = Self::get_claim(env.clone(), claim_id);
-        
+
         // Only schedule installments for approved claims
         if claim.status != ClaimStatus::Paid && claim.status != ClaimStatus::PartiallyPaid {
             panic_with_error!(&env, Error::InvalidInput);
@@ -1625,8 +1768,14 @@ impl ClaimsProcessor {
         };
 
         claim.installments = Vec::from_array(&env, [schedule.clone()]);
-        env.storage().persistent().set(&StorageKey::Claim(claim_id), &claim);
-        env.storage().persistent().extend_ttl(&StorageKey::Claim(claim_id), TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::Claim(claim_id), &claim);
+        env.storage().persistent().extend_ttl(
+            &StorageKey::Claim(claim_id),
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
+        );
 
         env.events().publish(
             (Symbol::new(&env, "installment_payout_scheduled"),),
@@ -1649,12 +1798,14 @@ impl ClaimsProcessor {
         Self::require_not_paused(&env);
 
         let mut claim = Self::get_claim(env.clone(), claim_id);
-        
+
         if claim.claimant != claimant {
             panic_with_error!(&env, Error::Unauthorized);
         }
 
-        let schedule = claim.installments.first()
+        let schedule = claim
+            .installments
+            .first()
             .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidInput));
 
         // Check if there are remaining installments
@@ -1663,10 +1814,11 @@ impl ClaimsProcessor {
         }
 
         let now = env.ledger().timestamp();
-        
+
         // Calculate which installments are now available
         let installments_available = if now >= schedule.first_installment_at {
-            ((now - schedule.first_installment_at) / schedule.interval_seconds).saturating_add(1)
+            ((now - schedule.first_installment_at) / schedule.interval_seconds)
+                .saturating_add(1)
                 .min(schedule.num_installments as u64) as u32
         } else {
             0
@@ -1681,14 +1833,17 @@ impl ClaimsProcessor {
         Self::assert_identity_satisfied(&env, policy.product_id, &claim);
 
         // Pay out all available installments
-        let amount_to_pay = schedule.amount_per_installment
+        let amount_to_pay = schedule
+            .amount_per_installment
             .saturating_mul((installments_available - schedule.paid_count) as i128);
 
         let total_installments = schedule.num_installments;
 
         // Transfer funds from risk pool on the first installment release
         if schedule.paid_count == 0 {
-            let risk_pool: Address = env.storage().instance()
+            let risk_pool: Address = env
+                .storage()
+                .instance()
                 .get(&StorageKey::RiskPool)
                 .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
 
@@ -1702,8 +1857,14 @@ impl ClaimsProcessor {
             claim.installments.set(0, sched);
         }
 
-        env.storage().persistent().set(&StorageKey::Claim(claim_id), &claim);
-        env.storage().persistent().extend_ttl(&StorageKey::Claim(claim_id), TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::Claim(claim_id), &claim);
+        env.storage().persistent().extend_ttl(
+            &StorageKey::Claim(claim_id),
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
+        );
 
         env.events().publish(
             (Symbol::new(&env, "installment_paid"),),
@@ -1721,45 +1882,48 @@ impl ClaimsProcessor {
 
     /// Return the list of claim IDs that are currently in `Pending` status.
     pub fn get_pending_claims(env: Env) -> Vec<u128> {
-        env.storage().instance()
+        env.storage()
+            .instance()
             .get(&StorageKey::PendingClaims)
             .unwrap_or_else(|| Vec::new(&env))
     }
 
     /// Return the current admin address. Panics with `NotInitialized` if the contract has not been set up.
     pub fn get_admin(env: Env) -> Address {
-        env.storage().instance().get(&StorageKey::Admin)
+        env.storage()
+            .instance()
+            .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized))
     }
 
     /// Return the current storage schema version (defaults to 1 before any migration).
     pub fn get_version(env: Env) -> u32 {
-        env.storage().instance().get(&StorageKey::Version).unwrap_or(1)
+        env.storage()
+            .instance()
+            .get(&StorageKey::Version)
+            .unwrap_or(1)
     }
 
     /// Admin-only: pause all claim submissions and processing.
     pub fn pause(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
         env.storage().instance().set(&StorageKey::Paused, &true);
-        env.events().publish(
-            (Symbol::new(&env, "paused"),),
-            admin,
-        );
+        env.events().publish((Symbol::new(&env, "paused"),), admin);
     }
 
     /// Admin-only: resume claim submissions and processing.
     pub fn resume(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
         env.storage().instance().set(&StorageKey::Paused, &false);
-        env.events().publish(
-            (Symbol::new(&env, "resumed"),),
-            admin,
-        );
+        env.events().publish((Symbol::new(&env, "resumed"),), admin);
     }
 
     /// Check whether the contract is currently paused.
     pub fn is_paused(env: Env) -> bool {
-        env.storage().instance().get(&StorageKey::Paused).unwrap_or(false)
+        env.storage()
+            .instance()
+            .get(&StorageKey::Paused)
+            .unwrap_or(false)
     }
 
     /// Upgrade the contract WASM in-place. Only the admin may call this.
@@ -1772,12 +1936,21 @@ impl ClaimsProcessor {
     /// WASM is actually replaced, guarding this irreversible operation
     /// against a single compromised admin key.
     pub fn upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>, new_version: u32) {
-        let stored_admin: Address = env.storage().instance().get(&StorageKey::Admin)
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-        if admin != stored_admin { panic_with_error!(&env, Error::Unauthorized); }
+        if admin != stored_admin {
+            panic_with_error!(&env, Error::Unauthorized);
+        }
         admin.require_auth();
 
-        let current_version: u32 = env.storage().instance().get(&StorageKey::Version).unwrap_or(1);
+        let current_version: u32 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Version)
+            .unwrap_or(1);
         if new_version <= current_version {
             panic_with_error!(&env, Error::InvalidVersion);
         }
@@ -1789,7 +1962,9 @@ impl ClaimsProcessor {
             .unwrap_or(0);
         if threshold == 0 {
             Self::run_migrations(&env, current_version, new_version);
-            env.storage().instance().set(&StorageKey::Version, &new_version);
+            env.storage()
+                .instance()
+                .set(&StorageKey::Version, &new_version);
             env.deployer().update_current_contract_wasm(new_wasm_hash);
 
             env.events().publish(
@@ -1807,7 +1982,9 @@ impl ClaimsProcessor {
             new_version,
             approvals: Vec::new(&env),
         };
-        env.storage().instance().set(&StorageKey::PendingUpgrade, &pending);
+        env.storage()
+            .instance()
+            .set(&StorageKey::PendingUpgrade, &pending);
     }
 
     /// Configure the guardian set and approval threshold required for
@@ -1815,9 +1992,14 @@ impl ClaimsProcessor {
     /// bootstrapped by the admin; later changes require approval from the
     /// current guardians through `approve_guardian_config`.
     pub fn set_guardians(env: Env, admin: Address, guardians: Vec<Address>, threshold: u32) {
-        let stored_admin: Address = env.storage().instance().get(&StorageKey::Admin)
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-        if admin != stored_admin { panic_with_error!(&env, Error::Unauthorized); }
+        if admin != stored_admin {
+            panic_with_error!(&env, Error::Unauthorized);
+        }
         admin.require_auth();
 
         if !guardians.is_empty() && threshold == 0 {
@@ -1838,7 +2020,9 @@ impl ClaimsProcessor {
             }
         }
 
-        let current_guardians: Vec<Address> = env.storage().instance()
+        let current_guardians: Vec<Address> = env
+            .storage()
+            .instance()
             .get(&StorageKey::Guardians)
             .unwrap_or_else(|| Vec::new(&env));
         if !current_guardians.is_empty() {
@@ -1850,21 +2034,31 @@ impl ClaimsProcessor {
                 threshold,
                 approvals: Vec::new(&env),
             };
-            env.storage().instance().set(&StorageKey::PendingGuardianConfig, &pending);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingGuardianConfig, &pending);
             env.events().publish(
                 (Symbol::new(&env, "guardian_config_proposed"),),
-                GuardianConfigProposed { guardians, threshold },
+                GuardianConfigProposed {
+                    guardians,
+                    threshold,
+                },
             );
             return;
         }
 
-        env.storage().instance().set(&StorageKey::Guardians, &guardians);
+        env.storage()
+            .instance()
+            .set(&StorageKey::Guardians, &guardians);
         env.storage()
             .instance()
             .set(&StorageKey::GuardianThreshold, &threshold);
         env.events().publish(
             (Symbol::new(&env, "guardians_updated"),),
-            GuardiansUpdated { guardians, threshold },
+            GuardiansUpdated {
+                guardians,
+                threshold,
+            },
         );
     }
 
@@ -1872,7 +2066,9 @@ impl ClaimsProcessor {
     /// threshold approves, the new set and threshold take effect atomically.
     pub fn approve_guardian_config(env: Env, guardian: Address) {
         guardian.require_auth();
-        let guardians: Vec<Address> = env.storage().instance()
+        let guardians: Vec<Address> = env
+            .storage()
+            .instance()
             .get(&StorageKey::Guardians)
             .unwrap_or_else(|| Vec::new(&env));
         let mut is_guardian = false;
@@ -1886,7 +2082,9 @@ impl ClaimsProcessor {
             panic_with_error!(&env, Error::NotGuardian);
         }
 
-        let mut pending: PendingGuardianConfig = env.storage().instance()
+        let mut pending: PendingGuardianConfig = env
+            .storage()
+            .instance()
             .get(&StorageKey::PendingGuardianConfig)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingGuardianConfig));
         for approved in pending.approvals.iter() {
@@ -1896,7 +2094,9 @@ impl ClaimsProcessor {
         }
         pending.approvals.push_back(guardian.clone());
 
-        let required = env.storage().instance()
+        let required = env
+            .storage()
+            .instance()
             .get::<_, u32>(&StorageKey::GuardianThreshold)
             .unwrap_or(0)
             .max(1);
@@ -1911,9 +2111,15 @@ impl ClaimsProcessor {
         );
 
         if approvals >= required {
-            env.storage().instance().set(&StorageKey::Guardians, &pending.guardians);
-            env.storage().instance().set(&StorageKey::GuardianThreshold, &pending.threshold);
-            env.storage().instance().remove(&StorageKey::PendingGuardianConfig);
+            env.storage()
+                .instance()
+                .set(&StorageKey::Guardians, &pending.guardians);
+            env.storage()
+                .instance()
+                .set(&StorageKey::GuardianThreshold, &pending.threshold);
+            env.storage()
+                .instance()
+                .remove(&StorageKey::PendingGuardianConfig);
             env.events().publish(
                 (Symbol::new(&env, "guardians_updated"),),
                 GuardiansUpdated {
@@ -1922,22 +2128,34 @@ impl ClaimsProcessor {
                 },
             );
         } else {
-            env.storage().instance().set(&StorageKey::PendingGuardianConfig, &pending);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingGuardianConfig, &pending);
         }
     }
 
     /// Return the pending guardian configuration, if one is awaiting approval.
     pub fn get_pending_guardian_config(env: Env) -> Option<PendingGuardianConfig> {
-        env.storage().instance().get(&StorageKey::PendingGuardianConfig)
+        env.storage()
+            .instance()
+            .get(&StorageKey::PendingGuardianConfig)
     }
 
     /// Update guardian threshold independently, validating threshold <= registered guardian count (issue #744).
     pub fn set_guardian_threshold(env: Env, admin: Address, threshold: u32) {
-        let stored_admin: Address = env.storage().instance().get(&StorageKey::Admin)
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-        if admin != stored_admin { panic_with_error!(&env, Error::Unauthorized); }
+        if admin != stored_admin {
+            panic_with_error!(&env, Error::Unauthorized);
+        }
         admin.require_auth();
-        let guardians: Vec<Address> = env.storage().instance().get(&StorageKey::Guardians)
+        let guardians: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Guardians)
             .unwrap_or_else(|| Vec::new(&env));
         if threshold > guardians.len() {
             panic_with_error!(&env, Error::InvalidThreshold);
@@ -1945,7 +2163,9 @@ impl ClaimsProcessor {
         if !guardians.is_empty() && threshold == 0 {
             panic_with_error!(&env, Error::InvalidThreshold);
         }
-        env.storage().instance().set(&StorageKey::GuardianThreshold, &threshold);
+        env.storage()
+            .instance()
+            .set(&StorageKey::GuardianThreshold, &threshold);
         env.events().publish(
             (Symbol::new(&env, "guardian_threshold_updated"),),
             threshold,
@@ -2026,8 +2246,11 @@ impl ClaimsProcessor {
         );
 
         if pending.approvals.len() >= threshold {
-            let current_version: u32 =
-                env.storage().instance().get(&StorageKey::Version).unwrap_or(1);
+            let current_version: u32 = env
+                .storage()
+                .instance()
+                .get(&StorageKey::Version)
+                .unwrap_or(1);
             env.storage().instance().remove(&StorageKey::PendingUpgrade);
             Self::run_migrations(&env, current_version, pending.new_version);
             env.storage()
@@ -2043,16 +2266,23 @@ impl ClaimsProcessor {
                 },
             );
         } else {
-            env.storage().instance().set(&StorageKey::PendingUpgrade, &pending);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingUpgrade, &pending);
         }
     }
 
     /// Admin-only: cancel a pending upgrade before it collects enough
     /// guardian approvals.
     pub fn cancel_pending_upgrade(env: Env, admin: Address) {
-        let stored_admin: Address = env.storage().instance().get(&StorageKey::Admin)
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-        if admin != stored_admin { panic_with_error!(&env, Error::Unauthorized); }
+        if admin != stored_admin {
+            panic_with_error!(&env, Error::Unauthorized);
+        }
         admin.require_auth();
         if !env.storage().instance().has(&StorageKey::PendingUpgrade) {
             panic_with_error!(&env, Error::NoPendingUpgrade);
@@ -2081,7 +2311,9 @@ impl ClaimsProcessor {
         // Issue #457: reject a fresh proposal while one is already pending —
         // the armed transfer must complete (be accepted) before another can
         // be made, so the timelock clock can never be reset by re-proposing.
-        let pending: Option<Address> = env.storage().instance()
+        let pending: Option<Address> = env
+            .storage()
+            .instance()
             .get(&StorageKey::PendingAdmin)
             .unwrap_or(None);
         if pending.is_some() {
@@ -2089,7 +2321,11 @@ impl ClaimsProcessor {
         }
         // Issue #983: re-proposing must not silently discard the approvals
         // guardians already gave (same rule as risk-pool / oracle-verifier).
-        if env.storage().instance().has(&StorageKey::PendingAdminChange) {
+        if env
+            .storage()
+            .instance()
+            .has(&StorageKey::PendingAdminChange)
+        {
             panic_with_error!(&env, Error::AdminTransferPending);
         }
 
@@ -2099,7 +2335,9 @@ impl ClaimsProcessor {
             .get(&StorageKey::GuardianThreshold)
             .unwrap_or(0);
         if threshold == 0 {
-            env.storage().instance().set(&StorageKey::PendingAdmin, &new_admin);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingAdmin, &new_admin);
             env.storage()
                 .instance()
                 .set(&StorageKey::PendingAdminSince, &env.ledger().timestamp());
@@ -2160,8 +2398,12 @@ impl ClaimsProcessor {
             .unwrap_or(0);
 
         if pending.approvals.len() >= threshold {
-            env.storage().instance().remove(&StorageKey::PendingAdminChange);
-            env.storage().instance().set(&StorageKey::PendingAdmin, &new_admin);
+            env.storage()
+                .instance()
+                .remove(&StorageKey::PendingAdminChange);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingAdmin, &new_admin);
             // Issue #457: arm the timelock at most once per transfer — never
             // overwrite an already-armed `PendingAdminSince`, or the
             // `ADMIN_TRANSFER_TIMELOCK` would restart from this later moment.
@@ -2181,17 +2423,25 @@ impl ClaimsProcessor {
     /// guardian approvals.
     pub fn cancel_pending_admin_change(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
-        if !env.storage().instance().has(&StorageKey::PendingAdminChange) {
+        if !env
+            .storage()
+            .instance()
+            .has(&StorageKey::PendingAdminChange)
+        {
             panic_with_error!(&env, Error::NoPendingUpgrade);
         }
-        env.storage().instance().remove(&StorageKey::PendingAdminChange);
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingAdminChange);
     }
 
     /// Accept the proposed admin. Only the proposed admin can call this, and
     /// only once `ADMIN_TRANSFER_TIMELOCK` has elapsed since the transfer was
     /// armed (issue #356).
     pub fn accept_admin(env: Env, admin: Address) {
-        let pending_admin: Address = env.storage().instance()
+        let pending_admin: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::PendingAdmin)
             .unwrap_or_else(|| panic_with_error!(&env, Error::Unauthorized));
         if admin != pending_admin {
@@ -2199,15 +2449,20 @@ impl ClaimsProcessor {
         }
         admin.require_auth();
 
-        let since: u64 = env.storage().instance()
-            .get(&StorageKey::PendingAdminSince).unwrap_or(0);
+        let since: u64 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingAdminSince)
+            .unwrap_or(0);
         if env.ledger().timestamp() < since.saturating_add(ADMIN_TRANSFER_TIMELOCK) {
             panic_with_error!(&env, Error::AdminTimelockNotExpired);
         }
 
         env.storage().instance().set(&StorageKey::Admin, &admin);
         env.storage().instance().remove(&StorageKey::PendingAdmin);
-        env.storage().instance().remove(&StorageKey::PendingAdminSince);
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingAdminSince);
 
         env.events().publish(
             (Symbol::new(&env, "admin_updated"),),
@@ -2224,14 +2479,17 @@ impl ClaimsProcessor {
     /// or `0` if none. `accept_admin` succeeds only once
     /// `now >= this + ADMIN_TRANSFER_TIMELOCK` (issue #356).
     pub fn get_pending_admin_since(env: Env) -> u64 {
-        env.storage().instance().get(&StorageKey::PendingAdminSince).unwrap_or(0)
+        env.storage()
+            .instance()
+            .get(&StorageKey::PendingAdminSince)
+            .unwrap_or(0)
     }
 
     /// Run storage migrations from old_version to new_version.
     /// Each migration function handles a specific version transition.
-    pub(crate) fn run_migrations(_env: &Env, old_version: u32, new_version: u32) {
+    pub(crate) fn run_migrations(env: &Env, old_version: u32, new_version: u32) {
         if old_version >= new_version || new_version > 3 {
-            panic!("invalid migration version");
+            panic_with_error!(env, Error::InvalidVersion);
         }
     }
 
@@ -2249,7 +2507,7 @@ impl ClaimsProcessor {
     pub fn set_escalation_threshold(env: Env, admin: Address, threshold: u64) {
         Self::require_admin(&env, &admin);
 
-        if threshold < MIN_ESCALATION_THRESHOLD || threshold > MAX_ESCALATION_THRESHOLD {
+        if !(MIN_ESCALATION_THRESHOLD..=MAX_ESCALATION_THRESHOLD).contains(&threshold) {
             panic_with_error!(&env, Error::InvalidThresholdValue);
         }
 
@@ -2268,16 +2526,20 @@ impl ClaimsProcessor {
     pub fn set_category_escalation(env: Env, admin: Address, category: Symbol, threshold: u64) {
         Self::require_admin(&env, &admin);
 
-        if threshold < MIN_ESCALATION_THRESHOLD || threshold > MAX_ESCALATION_THRESHOLD {
+        if !(MIN_ESCALATION_THRESHOLD..=MAX_ESCALATION_THRESHOLD).contains(&threshold) {
             panic_with_error!(&env, Error::InvalidThresholdValue);
         }
 
-        env.storage()
-            .instance()
-            .set(&StorageKey::CategoryEscalationThreshold(category.clone()), &threshold);
+        env.storage().instance().set(
+            &StorageKey::CategoryEscalationThreshold(category.clone()),
+            &threshold,
+        );
 
         env.events().publish(
-            (Symbol::new(&env, "category_escalation_threshold_set"), category),
+            (
+                Symbol::new(&env, "category_escalation_threshold_set"),
+                category,
+            ),
             EscalationThresholdUpdated { threshold },
         );
     }
@@ -2304,8 +2566,10 @@ impl ClaimsProcessor {
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
 
         let policy_engine_id = Self::policy_engine(&env);
-        let policy = parashield_policy_engine::PolicyEngineClient::new(&env, &policy_engine_id).get_policy(&claim.policy_id);
-        let product = parashield_policy_engine::PolicyEngineClient::new(&env, &policy_engine_id).get_product(&policy.product_id);
+        let policy = parashield_policy_engine::PolicyEngineClient::new(&env, &policy_engine_id)
+            .get_policy(&claim.policy_id);
+        let product = parashield_policy_engine::PolicyEngineClient::new(&env, &policy_engine_id)
+            .get_product(&policy.product_id);
         let threshold = Self::escalation_threshold(&env, Some(product.category));
         let now = env.ledger().timestamp();
         let is_pending = claim.status == ClaimStatus::Pending;
@@ -2354,7 +2618,9 @@ impl ClaimsProcessor {
             panic_with_error!(&env, Error::InvalidThresholdValue);
         }
 
-        env.storage().instance().set(&StorageKey::ClaimDeadline, &deadline);
+        env.storage()
+            .instance()
+            .set(&StorageKey::ClaimDeadline, &deadline);
 
         env.events().publish(
             (Symbol::new(&env, "claim_deadline_set"),),
@@ -2368,10 +2634,17 @@ impl ClaimsProcessor {
     }
 
     /// Append evidence files to a claim, rejecting zero hashes and enforcing the max total file count (issue #728, #747, #962).
-    pub fn submit_claim_evidence(env: Env, claim_id: u128, claimant: Address, evidence_hashes: Vec<Bytes>) {
+    pub fn submit_claim_evidence(
+        env: Env,
+        claim_id: u128,
+        claimant: Address,
+        evidence_hashes: Vec<Bytes>,
+    ) {
         Self::require_not_paused(&env);
         claimant.require_auth();
-        let claim: Claim = env.storage().persistent()
+        let claim: Claim = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
         if claim.claimant != claimant {
@@ -2408,12 +2681,17 @@ impl ClaimsProcessor {
             combined.push_back(hash);
         }
         env.storage().persistent().set(&key, &combined);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
     /// Retrieve attached evidence hashes for a claim if available (issue #728, #747).
     pub fn get_claim_evidence(env: Env, claim_id: u128) -> Vec<Bytes> {
-        env.storage().persistent().get(&StorageKey::ClaimEvidence(claim_id)).unwrap_or_else(|| Vec::new(&env))
+        env.storage()
+            .persistent()
+            .get(&StorageKey::ClaimEvidence(claim_id))
+            .unwrap_or_else(|| Vec::new(&env))
     }
 
     // ── Payout Delay (issue #432) ─────────────────────────────────────────────
@@ -2433,10 +2711,14 @@ impl ClaimsProcessor {
             panic_with_error!(&env, Error::PayoutDelayTooLong);
         }
         let delay_u64 = delay_seconds;
-        env.storage().instance().set(&StorageKey::PayoutDelay, &delay_u64);
+        env.storage()
+            .instance()
+            .set(&StorageKey::PayoutDelay, &delay_u64);
         env.events().publish(
             (Symbol::new(&env, "payout_delay_set"),),
-            PayoutDelayUpdated { delay_seconds: delay_u64 },
+            PayoutDelayUpdated {
+                delay_seconds: delay_u64,
+            },
         );
     }
 
@@ -2513,11 +2795,15 @@ impl ClaimsProcessor {
     /// Claim the payout for an approved claim, verifying that the payout token matches the policy token (issue #751).
     pub fn claim_payout_with_token(env: Env, claim_id: u128, payout_token: Address) -> i128 {
         Self::require_not_paused(&env);
-        let claim: Claim = env.storage().persistent()
+        let claim: Claim = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
 
-        let policy_engine: Address = env.storage().instance()
+        let policy_engine: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::PolicyEngine)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
 
@@ -2534,7 +2820,9 @@ impl ClaimsProcessor {
     /// Claim payout with explicit recipient verification (issue #718).
     /// Rejects any attempt to redirect payout away from the claimant.
     pub fn claim_payout_to(env: Env, claim_id: u128, recipient: Address) -> i128 {
-        let claim: Claim = env.storage().persistent()
+        let claim: Claim = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
         if recipient != claim.claimant {
@@ -2561,7 +2849,9 @@ impl ClaimsProcessor {
     pub fn claim_payout(env: Env, claim_id: u128) -> i128 {
         Self::require_not_paused(&env);
 
-        let mut claim: Claim = env.storage().persistent()
+        let mut claim: Claim = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Claim(claim_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
 
@@ -2571,7 +2861,8 @@ impl ClaimsProcessor {
             .get_policy(&claim.policy_id);
         Self::assert_identity_satisfied(&env, policy.product_id, &claim);
 
-        let payout_ready_at = claim.payout_ready_at
+        let payout_ready_at = claim
+            .payout_ready_at
             .unwrap_or_else(|| panic_with_error!(&env, Error::PayoutDelayNotElapsed));
 
         let now = env.ledger().timestamp();
@@ -2579,7 +2870,8 @@ impl ClaimsProcessor {
             panic_with_error!(&env, Error::PayoutDelayNotElapsed);
         }
 
-        let paid_amount = claim.paid_amount
+        let paid_amount = claim
+            .paid_amount
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound));
 
         // Re-check the cap at release time: the payout may never exceed the
@@ -2591,10 +2883,14 @@ impl ClaimsProcessor {
 
         // Clear payout_ready_at so this cannot be called again
         claim.payout_ready_at = None;
-        env.storage().persistent().set(&StorageKey::Claim(claim_id), &claim);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::Claim(claim_id), &claim);
 
         let policy_client = PolicyEngineClient::new(&env, &policy_engine_id);
-        let risk_pool: Address = env.storage().instance()
+        let risk_pool: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::RiskPool)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
         if claim.status == ClaimStatus::PartiallyPaid {
@@ -2650,8 +2946,10 @@ impl ClaimsProcessor {
         let now = env.ledger().timestamp();
         let pending_for = now.saturating_sub(claim.submitted_at);
         let policy_engine_id = Self::policy_engine(&env);
-        let policy = parashield_policy_engine::PolicyEngineClient::new(&env, &policy_engine_id).get_policy(&claim.policy_id);
-        let product = parashield_policy_engine::PolicyEngineClient::new(&env, &policy_engine_id).get_product(&policy.product_id);
+        let policy = parashield_policy_engine::PolicyEngineClient::new(&env, &policy_engine_id)
+            .get_policy(&claim.policy_id);
+        let product = parashield_policy_engine::PolicyEngineClient::new(&env, &policy_engine_id)
+            .get_product(&policy.product_id);
         let threshold = Self::escalation_threshold(&env, Some(product.category));
 
         if pending_for < threshold {
@@ -2733,7 +3031,9 @@ impl ClaimsProcessor {
         let mut cached_product_id: Option<u128> = None;
         let mut cached_threshold: u64 = Self::escalation_threshold(&env, None);
 
-        let end = offset.saturating_add(limit.min(MAX_BATCH_SIZE)).min(pending.len());
+        let end = offset
+            .saturating_add(limit.min(MAX_BATCH_SIZE))
+            .min(pending.len());
         for i in offset..end {
             let cid = pending.get_unchecked(i);
             if let Some(claim) = env
@@ -2815,10 +3115,8 @@ impl ClaimsProcessor {
         env.storage()
             .instance()
             .set(&StorageKey::AuthorizedAttesters, &attesters);
-        env.events().publish(
-            (Symbol::new(&env, "attester_added"),),
-            attester,
-        );
+        env.events()
+            .publish((Symbol::new(&env, "attester_added"),), attester);
     }
 
     /// Admin-only: remove an address from the authorized attesters list.
@@ -2842,10 +3140,8 @@ impl ClaimsProcessor {
                 .instance()
                 .set(&StorageKey::AuthorizedAttesters, &attesters);
         }
-        env.events().publish(
-            (Symbol::new(&env, "attester_removed"),),
-            attester,
-        );
+        env.events()
+            .publish((Symbol::new(&env, "attester_removed"),), attester);
     }
 
     /// Return the list of authorized attesters.
@@ -2859,12 +3155,7 @@ impl ClaimsProcessor {
     /// Verify a claimant's identity for a claim. Callable by admin or any
     /// authorized attester. The caller must be either the contract admin or
     /// an address previously added via `add_authorized_attester`.
-    pub fn verify_claimant_identity(
-        env: Env,
-        attester: Address,
-        claim_id: u128,
-        id_type: Symbol,
-    ) {
+    pub fn verify_claimant_identity(env: Env, attester: Address, claim_id: u128, id_type: Symbol) {
         Self::require_admin_or_attester(&env, &attester);
 
         let mut claim: Claim = env
@@ -2947,34 +3238,48 @@ impl ClaimsProcessor {
         if claim.claimant != policy.policyholder {
             panic_with_error!(env, Error::Unauthorized);
         }
-        let oracle_verifier: Address = env.storage().instance()
+        let oracle_verifier: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::OracleVerifier)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
 
         // Configurable staleness threshold (default 7 days = 604_800 s if not set)
-        let staleness_threshold: u64 = env.storage().instance()
+        let staleness_threshold: u64 = env
+            .storage()
+            .instance()
             .get(&StorageKey::StalenessThreshold)
             .unwrap_or(604_800u64);
 
+        let oracle_key = Self::oracle_key_to_string(env, &policy.oracle_key);
         let condition = parashield_oracle_verifier::TriggerCondition {
-            data_type:   policy.oracle_data_type.clone(),
-            key:         policy.oracle_key.clone(),
-            threshold:   policy.trigger_threshold,
-            comparison:  map_comparison(&policy.trigger_comparison),
-            tolerance:   0,  // Standard comparison without tolerance
+            data_type: policy.oracle_data_type.clone(),
+            key: oracle_key.clone(),
+            threshold: policy.trigger_threshold,
+            comparison: map_comparison(&policy.trigger_comparison),
+            tolerance: 0, // Standard comparison without tolerance
         };
 
         // verify_trigger_fresh re-queries the oracle and rejects stale data
         // in the same atomic call, preventing stale-data and TOCTOU issues.
-        let trigger_met = OracleVerifierClient::new(env, &oracle_verifier)
-            .verify_trigger_fresh(
-                &policy.oracle_data_type,
-                &policy.oracle_key,
-                &condition,
-                &staleness_threshold,
-            );
+        let trigger_met = OracleVerifierClient::new(env, &oracle_verifier).verify_trigger_fresh(
+            &policy.oracle_data_type,
+            &oracle_key,
+            &condition,
+            &staleness_threshold,
+        );
 
         Self::settle_claim_with_trigger_result(env, claim, policy, trigger_met, partial_payout_bps)
+    }
+
+    /// Policies store `oracle_key` as a short `Symbol`, while the oracle
+    /// verifier keys readings by `String` (#992). Convert at the boundary; the
+    /// text is unchanged, so `Symbol("kis2606")` matches `String("kis2606")`.
+    fn oracle_key_to_string(env: &Env, key: &Symbol) -> soroban_sdk::String {
+        match SymbolStr::try_from_val(env, &key.to_symbol_val()) {
+            Ok(s) => soroban_sdk::String::from_str(env, s.as_ref()),
+            Err(_) => panic_with_error!(env, Error::InvalidInput),
+        }
     }
 
     /// Internal settlement logic shared by single-reading and multi-reading claim flows (#683).
@@ -2992,14 +3297,18 @@ impl ClaimsProcessor {
             panic_with_error!(env, Error::Unauthorized);
         }
         Self::assert_identity_satisfied(env, policy.product_id, claim);
-        let policy_engine: Address = env.storage().instance()
+        let policy_engine: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::PolicyEngine)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
-        let risk_pool: Address = env.storage().instance()
+        let risk_pool: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::RiskPool)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
 
-        claim.trigger_met  = trigger_met;
+        claim.trigger_met = trigger_met;
         claim.processed_at = Some(env.ledger().timestamp());
 
         let payout_delay = Self::payout_delay(env);
@@ -3027,7 +3336,8 @@ impl ClaimsProcessor {
                 ClaimResult::Paid
             } else {
                 // Partial payment
-                let numerator = claim.coverage_amount
+                let numerator = claim
+                    .coverage_amount
                     .checked_mul(effective_bps as i128)
                     .and_then(|value| value.checked_add(9_999))
                     .unwrap_or_else(|| panic_with_error!(env, Error::PayoutExceedsCoverage));
@@ -3042,12 +3352,11 @@ impl ClaimsProcessor {
                 if payout_delay > 0 {
                     claim.payout_ready_at = Some(now.saturating_add(payout_delay));
                 } else {
-                    PolicyEngineClient::new(env, &policy_engine)
-                        .pay_claim_amount(
-                            &env.current_contract_address(),
-                            &claim.policy_id,
-                            &paid,
-                        );
+                    PolicyEngineClient::new(env, &policy_engine).pay_claim_amount(
+                        &env.current_contract_address(),
+                        &claim.policy_id,
+                        &paid,
+                    );
                     RiskPoolClient::new(env, &risk_pool)
                         .release_for_claim(&env.current_contract_address(), &claim.policy_id);
                 }
@@ -3058,8 +3367,14 @@ impl ClaimsProcessor {
             ClaimResult::Rejected
         };
 
-        env.storage().persistent().set(&StorageKey::Claim(claim.id), claim);
-        env.storage().persistent().extend_ttl(&StorageKey::Claim(claim.id), TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .persistent()
+            .set(&StorageKey::Claim(claim.id), claim);
+        env.storage().persistent().extend_ttl(
+            &StorageKey::Claim(claim.id),
+            TTL_THRESHOLD,
+            TTL_EXTEND_TO,
+        );
 
         Self::remove_from_pending(env, claim.id);
 
@@ -3071,7 +3386,11 @@ impl ClaimsProcessor {
         } else {
             env.events().publish(
                 (Symbol::new(env, "claim_rejected"),),
-                (claim.id, claim.policy_id, Symbol::new(env, "trigger_not_met")),
+                (
+                    claim.id,
+                    claim.policy_id,
+                    Symbol::new(env, "trigger_not_met"),
+                ),
             );
         }
 
@@ -3082,8 +3401,6 @@ impl ClaimsProcessor {
 
         result
     }
-
-    /// Remove a claim id from the pending queue, if present.
 
     /// Return the stored Policy Engine contract address, panicking with
     /// `NotInitialized` if the contract has not been set up yet.
@@ -3097,7 +3414,11 @@ impl ClaimsProcessor {
     /// The configured escalation threshold for a category, or the global default.
     fn escalation_threshold(env: &Env, category: Option<Symbol>) -> u64 {
         if let Some(cat) = category {
-            if let Some(val) = env.storage().instance().get(&StorageKey::CategoryEscalationThreshold(cat)) {
+            if let Some(val) = env
+                .storage()
+                .instance()
+                .get(&StorageKey::CategoryEscalationThreshold(cat))
+            {
                 return val;
             }
         }
@@ -3119,7 +3440,9 @@ impl ClaimsProcessor {
     fn add_to_pending(env: &Env, claim_id: u128) {
         // #958: the queue is rewritten in full on every change, so its size is capped.
         const MAX_PENDING_CLAIMS: u32 = 500;
-        let mut pending: Vec<u128> = env.storage().instance()
+        let mut pending: Vec<u128> = env
+            .storage()
+            .instance()
             .get(&StorageKey::PendingClaims)
             .unwrap_or_else(|| Vec::new(env));
         if pending.first_index_of(claim_id).is_none() {
@@ -3127,20 +3450,25 @@ impl ClaimsProcessor {
                 panic_with_error!(env, Error::PendingQueueFull);
             }
             pending.push_back(claim_id);
-            env.storage().instance().set(&StorageKey::PendingClaims, &pending);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingClaims, &pending);
         }
     }
 
     fn remove_from_pending(env: &Env, claim_id: u128) {
-        let mut pending: Vec<u128> = env.storage().instance()
+        let mut pending: Vec<u128> = env
+            .storage()
+            .instance()
             .get(&StorageKey::PendingClaims)
             .unwrap_or_else(|| Vec::new(env));
         if let Some(idx) = pending.first_index_of(claim_id) {
             pending.remove(idx);
-            env.storage().instance().set(&StorageKey::PendingClaims, &pending);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingClaims, &pending);
         }
     }
-
 
     /// Panic unless `caller` is a registered keeper and authorizes the call.
     /// #957: when a product has an identity requirement, the claim must be verified.
@@ -3164,7 +3492,9 @@ impl ClaimsProcessor {
     }
 
     fn require_keeper(env: &Env, caller: &Address) {
-        let authorized: bool = env.storage().persistent()
+        let authorized: bool = env
+            .storage()
+            .persistent()
             .get(&StorageKey::Keeper(caller.clone()))
             .unwrap_or(false);
         if !authorized {
@@ -3175,7 +3505,9 @@ impl ClaimsProcessor {
 
     /// Panic unless `caller` is the admin and authorizes the call.
     fn require_admin(env: &Env, caller: &Address) {
-        let admin: Address = env.storage().instance()
+        let admin: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
         if *caller != admin {
@@ -3187,7 +3519,9 @@ impl ClaimsProcessor {
     /// Panic unless `caller` is the admin or an authorized attester.
     fn require_admin_or_attester(env: &Env, caller: &Address) {
         caller.require_auth();
-        let admin: Address = env.storage().instance()
+        let admin: Address = env
+            .storage()
+            .instance()
             .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
         if *caller == admin {
@@ -3208,7 +3542,9 @@ impl ClaimsProcessor {
 
     /// Panic if the contract is currently paused.
     fn require_not_paused(env: &Env) {
-        let paused: bool = env.storage().instance()
+        let paused: bool = env
+            .storage()
+            .instance()
             .get(&StorageKey::Paused)
             .unwrap_or(false);
         if paused {
@@ -3251,7 +3587,9 @@ impl ClaimsProcessor {
     fn extend_claim_ttl(env: &Env, key: &StorageKey) {
         let desired_ledgers = (CLAIM_RETENTION_SECONDS / LEDGER_SECONDS) as u32;
         let extend_to = desired_ledgers.min(env.storage().max_ttl());
-        env.storage().persistent().extend_ttl(key, extend_to, extend_to);
+        env.storage()
+            .persistent()
+            .extend_ttl(key, extend_to, extend_to);
     }
 
     /// Strict ordering used by `batch_auto_process`: returns true when claim
@@ -3263,9 +3601,14 @@ impl ClaimsProcessor {
     }
 
     fn next_claim_id(env: &Env) -> u128 {
-        let id: u128 = env.storage().instance()
-            .get(&StorageKey::NextClaimId).unwrap_or(1);
-        env.storage().instance().set(&StorageKey::NextClaimId, &(id + 1));
+        let id: u128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::NextClaimId)
+            .unwrap_or(1);
+        env.storage()
+            .instance()
+            .set(&StorageKey::NextClaimId, &(id + 1));
         id
     }
 
@@ -3482,12 +3825,15 @@ fn map_comparison(
     c: &parashield_policy_engine::TriggerComparison,
 ) -> parashield_oracle_verifier::TriggerComparison {
     match c {
-        parashield_policy_engine::TriggerComparison::LessThan    =>
-            parashield_oracle_verifier::TriggerComparison::LessThan,
-        parashield_policy_engine::TriggerComparison::GreaterThan =>
-            parashield_oracle_verifier::TriggerComparison::GreaterThan,
-        parashield_policy_engine::TriggerComparison::Equal       =>
-            parashield_oracle_verifier::TriggerComparison::Equal,
+        parashield_policy_engine::TriggerComparison::LessThan => {
+            parashield_oracle_verifier::TriggerComparison::LessThan
+        }
+        parashield_policy_engine::TriggerComparison::GreaterThan => {
+            parashield_oracle_verifier::TriggerComparison::GreaterThan
+        }
+        parashield_policy_engine::TriggerComparison::Equal => {
+            parashield_oracle_verifier::TriggerComparison::Equal
+        }
     }
 }
 
@@ -3524,20 +3870,20 @@ fn is_well_formed_strkey(bytes: &[u8]) -> bool {
     }
     bytes[1..]
         .iter()
-        .all(|&b| (b >= b'A' && b <= b'Z') || (b >= b'2' && b <= b'7'))
+        .all(|&b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b))
 }
 
 #[cfg(test)]
 mod test;
 #[cfg(test)]
-mod test_integration;
-#[cfg(test)]
 mod test_advanced;
-#[cfg(test)]
-mod test_keeper_registry;
 #[cfg(test)]
 mod test_claim_uniqueness;
 #[cfg(test)]
 mod test_coverage_mismatch;
+#[cfg(test)]
+mod test_integration;
+#[cfg(test)]
+mod test_keeper_registry;
 
 // mod test_cross_contract_failures;
