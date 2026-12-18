@@ -1123,6 +1123,7 @@ impl PolicyEngine {
         start_time: u64,
         payment_token: &Address,
     ) -> u128 {
+        Self::validate_policyholder(env, buyer);
         // Issue #522: never allow a backdated start.
         if start_time < env.ledger().timestamp() {
             panic_with_error!(env, Error::InvalidStartTime);
@@ -1204,7 +1205,7 @@ impl PolicyEngine {
             panic_with_error!(env, Error::DurationTooLong);
         }
 
-        if coverage_amount > 1_000_000_000_000 {
+        if coverage_amount > MAX_COVERAGE_LIMIT {
             panic_with_error!(env, Error::CoverageOutOfRange);
         }
 
@@ -1385,15 +1386,7 @@ impl PolicyEngine {
         to.require_auth();
         Self::ensure_not_paused(&env);
 
-        let to_str = to.to_string();
-        if to_str.len() != 56 {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-        let mut to_buf = [0u8; 56];
-        to_str.copy_into_slice(&mut to_buf);
-        if to_buf[0] != b'G' && to_buf[0] != b'C' {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
+        Self::validate_policyholder(&env, &to);
 
         let mut policy: Policy = Self::load_policy(&env, policy_id);
         if policy.policyholder != from {
@@ -2754,6 +2747,18 @@ impl PolicyEngine {
     fn require_not_zero_address(env: &Env, address: &Address) {
         let zero = Address::from_string(&soroban_sdk::String::from_str(env, ZERO_ADDRESS));
         if *address == zero {
+            panic_with_error!(env, Error::InvalidAddress);
+        }
+    }
+
+    fn validate_policyholder(env: &Env, address: &Address) {
+        let address_str = address.to_string();
+        if address_str.len() != 56 {
+            panic_with_error!(env, Error::InvalidAddress);
+        }
+        let mut address_buf = [0u8; 56];
+        address_str.copy_into_slice(&mut address_buf);
+        if address_buf[0] != b'G' {
             panic_with_error!(env, Error::InvalidAddress);
         }
     }
