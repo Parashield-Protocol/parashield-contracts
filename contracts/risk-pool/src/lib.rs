@@ -1490,6 +1490,14 @@ impl RiskPool {
     ///    reason within the contract.
     pub fn release_for_claim(env: Env, caller: Address, policy_id: u128) {
         Self::require_protocol_caller(&env, &caller);
+        if env
+            .storage()
+            .persistent()
+            .get::<_, bool>(&StorageKey::ClaimRelease(policy_id))
+            .unwrap_or(false)
+        {
+            panic_with_error!(&env, Error::AlreadyReleased);
+        }
         let mut lock: CapitalLock = env.storage().persistent()
             .get(&StorageKey::Lock(policy_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::LockNotFound));
@@ -1538,6 +1546,14 @@ impl RiskPool {
     ///    reason within the contract.
     pub fn release_for_expiry(env: Env, caller: Address, policy_id: u128) {
         Self::require_protocol_caller(&env, &caller);
+        if env
+            .storage()
+            .persistent()
+            .get::<_, bool>(&StorageKey::ClaimRelease(policy_id))
+            .unwrap_or(false)
+        {
+            panic_with_error!(&env, Error::AlreadyReleased);
+        }
         let mut lock: CapitalLock = env.storage().persistent()
             .get(&StorageKey::Lock(policy_id))
             .unwrap_or_else(|| panic_with_error!(&env, Error::LockNotFound));

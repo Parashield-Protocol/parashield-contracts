@@ -617,3 +617,14 @@ fn accept_admin_succeeds_after_timelock() {
     assert_eq!(pe.get_admin(), new_admin);
     assert_eq!(pe.get_pending_admin_since(), 0);
 }
+
+/// Zero-width coverage bounds (`coverage_min == coverage_max`) are
+/// intentionally rejected with `InvalidCoverageRange` (#1003).
+#[test]
+#[should_panic(expected = "Error(Contract, #9)")]
+fn create_product_rejects_equal_coverage_min_and_max() {
+    let (env, pe, admin, _oracle, _user, usdc) = setup();
+    let mut params = basic_params(&env, &usdc);
+    params.coverage_max = params.coverage_min;
+    pe.create_product(&admin, &params);
+}

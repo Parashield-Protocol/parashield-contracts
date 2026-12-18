@@ -437,6 +437,29 @@ fn double_release_fails() {
     pool.release_for_claim(&admin, &99u128); // already released
 }
 
+#[test]
+fn release_for_claim_is_single_shot_and_blocks_expiry_release() {
+    let (_, pool, _, admin, _, lp1) = setup();
+    pool.deposit(&lp1, &200_0000000i128, &0i128, &false);
+    pool.lock_for_policy(&admin, &77u128, &60_0000000i128);
+    assert_eq!(pool.get_stats().total_locked, 60_0000000i128);
+
+    pool.release_for_claim(&admin, &77u128);
+    assert_eq!(pool.get_stats().total_locked, 0);
+    assert!(pool.get_lock(&77u128).released);
+
+    // Second release_for_claim and any follow-up release_for_expiry are both rejected.
+    assert_eq!(
+        pool.try_release_for_claim(&admin, &77u128),
+        Err(Ok(Error::AlreadyReleased))
+    );
+    assert_eq!(
+        pool.try_release_for_expiry(&admin, &77u128),
+        Err(Ok(Error::AlreadyReleased))
+    );
+    assert_eq!(pool.get_stats().total_locked, 0);
+}
+
 // ── expiry lock release (Issue #11) ─────────────────────────────────────────────
 
 /// Test that release_for_expiry properly releases locked coverage when a policy expires.
