@@ -2554,8 +2554,8 @@ mod test_advanced;
 // mod test_product_names;
 // #[cfg(test)]
 // mod test_category_validation;
-// #[cfg(test)]
-// mod test_cooling_off;
+#[cfg(test)]
+mod test_cooling_off;
 // #[cfg(test)]
 // mod test_product_stats;
 #[cfg(test)]
