@@ -482,6 +482,34 @@ impl PolicyEngine {
         );
     }
 
+    /// Cancel a pending oracle replacement before it is executed. Both the
+    /// administrator and configured oracle guardian must sign, so a stuck or
+    /// mistaken proposal can be cleared without weakening the approval flow.
+    pub fn cancel_oracle_change(env: Env, admin: Address, guardian: Address) {
+        Self::require_admin(&env, &admin);
+        guardian.require_auth();
+        let configured: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::OracleGuardian)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotOracleGuardian));
+        if guardian != configured {
+            panic_with_error!(&env, Error::NotOracleGuardian);
+        }
+        let change: PendingOracleChange = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingOracleChange)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingOracleChange));
+        env.storage()
+            .instance()
+            .remove(&StorageKey::PendingOracleChange);
+        env.events().publish(
+            (Symbol::new(&env, "oracle_change_cancelled"),),
+            change.new_oracle,
+        );
+    }
+
     pub fn get_pending_oracle_change(env: Env) -> Option<PendingOracleChange> {
         env.storage().instance().get(&StorageKey::PendingOracleChange)
     }

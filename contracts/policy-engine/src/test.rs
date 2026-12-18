@@ -2139,6 +2139,21 @@ fn oracle_change_requires_guardian_approval_and_timelock() {
 }
 
 #[test]
+fn pending_oracle_change_can_be_cancelled_by_admin_and_guardian() {
+    let (env, admin, old_oracle, _usdc, contract_id) = setup();
+    let client = PolicyEngineClient::new(&env, &contract_id);
+    let guardian = Address::generate(&env);
+    let new_oracle = env.register(PolicyEngine, ());
+
+    client.set_oracle_guardian(&admin, &guardian);
+    client.propose_oracle_change(&admin, &new_oracle);
+    client.cancel_oracle_change(&admin, &guardian);
+
+    assert_eq!(client.get_pending_oracle_change(), None);
+    assert_eq!(client.get_oracle(), old_oracle);
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #44)")]
 fn oracle_change_cannot_execute_without_guardian_approval() {
     let (env, admin, _old_oracle, _usdc, contract_id) = setup();
