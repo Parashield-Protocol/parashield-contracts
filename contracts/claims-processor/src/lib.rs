@@ -63,7 +63,7 @@ trait IOracleVerifier {
 // ─── Storage TTL ──────────────────────────────────────────────────────────────
 
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
-use parashield_common::{TTL_THRESHOLD, TTL_EXTEND_TO, ADMIN_TRANSFER_TIMELOCK};
+use parashield_common::{ADMIN_TRANSFER_TIMELOCK, MAX_ORACLE_VERIFY_BATCH, TTL_EXTEND_TO, TTL_THRESHOLD};
 
 // ─── Batch processing ─────────────────────────────────────────────────────────
 
@@ -245,6 +245,8 @@ pub enum Error {
     IdentityNotVerified = 44,
     /// The pending claim queue is full; retry after existing claims are processed (#958).
     PendingQueueFull = 45,
+    /// More than `MAX_ORACLE_VERIFY_BATCH` oracle queries in one call (#982).
+    BatchTooLarge = 46,
 }
 
 /// Approximate Stellar ledger close time in seconds, used to convert
@@ -940,10 +942,12 @@ impl ClaimsProcessor {
 
     /// Batch-verify multiple oracle readings for a claim or policy in a single cross-contract call (#683).
     /// Drastically reduces CPU and instruction cost compared to individual verifications.
+    /// Panics with `BatchTooLarge` above `MAX_ORACLE_VERIFY_BATCH` queries (#982).
     pub fn batch_verify_oracle_readings(
         env: Env,
         queries: Vec<parashield_oracle_verifier::OracleReadingQuery>,
     ) -> Vec<bool> {
+        Self::require_oracle_batch_within_limit(&env, &queries);
         let oracle_verifier: Address = env
             .storage()
             .instance()
@@ -959,6 +963,7 @@ impl ClaimsProcessor {
         env: Env,
         queries: Vec<parashield_oracle_verifier::OracleReadingQuery>,
     ) -> Vec<bool> {
+        Self::require_oracle_batch_within_limit(&env, &queries);
         let oracle_verifier: Address = env
             .storage()
             .instance()
@@ -1126,8 +1131,11 @@ impl ClaimsProcessor {
             parashield_policy_engine::PolicyStatus::Active     => {}
         }
 
-        // Check if policy has expired with no trigger
-        if now >= policy.end_time {
+        // Block premature expiry until the post-expiry claim submission window
+        // has closed (`now > end_time + claim_deadline`), eliminating the race
+        // with late claims filed inside `[end_time, end_time + claim_deadline]` (#1004).
+        let expiry_cutoff = policy.end_time.saturating_add(Self::claim_deadline(env));
+        if policy.end_time > 0 && now > expiry_cutoff {
             let risk_pool: Address = env.storage().instance()
                 .get(&StorageKey::RiskPool)
                 .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
@@ -1299,18 +1307,31 @@ impl ClaimsProcessor {
             effective_limit
         };
 
+        let policy_engine: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PolicyEngine)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+
         for i in 0..process_count {
             let claim_id = sorted_pending.get_unchecked(i);
 
             // Pre-check: skip claims that are no longer Pending without
-            // spending work on them.
+            // spending work on them, and isolate CoverageMismatch (#828, #993)
+            // so one corrupted claim never aborts the rest of the batch.
             let claim_opt: Option<Claim> = env.storage().persistent()
                 .get(&StorageKey::Claim(claim_id));
             let policy_id = match &claim_opt {
                 None => continue,
                 Some(c) if c.status != ClaimStatus::Pending => continue,
                 Some(c) if c.processed_at.is_some() => continue,
-                Some(c) => c.policy_id,
+                Some(c) => {
+                    let policy = PolicyEngineClient::new(&env, &policy_engine).get_policy(&c.policy_id);
+                    if c.coverage_amount != policy.coverage_amount {
+                        continue;
+                    }
+                    c.policy_id
+                }
             };
 
             let result = Self::auto_process_inner(&env, policy_id, None);
@@ -1654,6 +1675,10 @@ impl ClaimsProcessor {
         if installments_available <= schedule.paid_count {
             panic_with_error!(&env, Error::InvalidInput);
         }
+
+        let policy_engine_id = Self::policy_engine(&env);
+        let policy = PolicyEngineClient::new(&env, &policy_engine_id).get_policy(&claim.policy_id);
+        Self::assert_identity_satisfied(&env, policy.product_id, &claim);
 
         // Pay out all available installments
         let amount_to_pay = schedule.amount_per_installment
@@ -2062,6 +2087,11 @@ impl ClaimsProcessor {
         if pending.is_some() {
             panic_with_error!(&env, Error::AdminTransferPending);
         }
+        // Issue #983: re-proposing must not silently discard the approvals
+        // guardians already gave (same rule as risk-pool / oracle-verifier).
+        if env.storage().instance().has(&StorageKey::PendingAdminChange) {
+            panic_with_error!(&env, Error::AdminTransferPending);
+        }
 
         let threshold: u32 = env
             .storage()
@@ -2145,6 +2175,16 @@ impl ClaimsProcessor {
                 .instance()
                 .set(&StorageKey::PendingAdminChange, &pending);
         }
+    }
+
+    /// Admin-only: withdraw an admin-change proposal that is still collecting
+    /// guardian approvals.
+    pub fn cancel_pending_admin_change(env: Env, admin: Address) {
+        Self::require_admin(&env, &admin);
+        if !env.storage().instance().has(&StorageKey::PendingAdminChange) {
+            panic_with_error!(&env, Error::NoPendingUpgrade);
+        }
+        env.storage().instance().remove(&StorageKey::PendingAdminChange);
     }
 
     /// Accept the proposed admin. Only the proposed admin can call this, and
@@ -2327,7 +2367,7 @@ impl ClaimsProcessor {
         Self::claim_deadline(&env)
     }
 
-    /// Submit evidence files for a claim, rejecting zero hashes and enforcing max file count (issue #728, #747).
+    /// Append evidence files to a claim, rejecting zero hashes and enforcing the max total file count (issue #728, #747, #962).
     pub fn submit_claim_evidence(env: Env, claim_id: u128, claimant: Address, evidence_hashes: Vec<Bytes>) {
         Self::require_not_paused(&env);
         claimant.require_auth();
@@ -2337,7 +2377,17 @@ impl ClaimsProcessor {
         if claim.claimant != claimant {
             panic_with_error!(&env, Error::Unauthorized);
         }
-        if evidence_hashes.len() > MAX_EVIDENCE_FILES {
+        let key = StorageKey::ClaimEvidence(claim_id);
+        let mut combined: Vec<Bytes> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(&env));
+        let combined_len = combined
+            .len()
+            .checked_add(evidence_hashes.len())
+            .unwrap_or_else(|| panic_with_error!(&env, Error::EvidenceLimitExceeded));
+        if combined_len > MAX_EVIDENCE_FILES {
             panic_with_error!(&env, Error::EvidenceLimitExceeded);
         }
         for i in 0..evidence_hashes.len() {
@@ -2355,9 +2405,9 @@ impl ClaimsProcessor {
             if all_zeros {
                 panic_with_error!(&env, Error::InvalidEvidence);
             }
+            combined.push_back(hash);
         }
-        let key = StorageKey::ClaimEvidence(claim_id);
-        env.storage().persistent().set(&key, &evidence_hashes);
+        env.storage().persistent().set(&key, &combined);
         env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
@@ -2543,15 +2593,10 @@ impl ClaimsProcessor {
         claim.payout_ready_at = None;
         env.storage().persistent().set(&StorageKey::Claim(claim_id), &claim);
 
-        // Execute the actual payout
-        let policy_engine: Address = env.storage().instance()
-            .get(&StorageKey::PolicyEngine)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        let policy_client = PolicyEngineClient::new(&env, &policy_engine_id);
         let risk_pool: Address = env.storage().instance()
             .get(&StorageKey::RiskPool)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-
-        let policy_client = PolicyEngineClient::new(&env, &policy_engine);
         if claim.status == ClaimStatus::PartiallyPaid {
             policy_client.pay_claim_amount(
                 &env.current_contract_address(),
@@ -2656,11 +2701,21 @@ impl ClaimsProcessor {
             .unwrap_or_else(|| panic_with_error!(&env, Error::ClaimNotFound))
     }
 
-    /// Claim IDs that are Pending and past the escalation threshold.
-    ///
-    /// Lets a monitoring job find stuck claims in one call rather than probing
-    /// each one, which is what makes the threshold actionable in practice.
-    pub fn get_escalatable_claims(env: Env) -> Vec<u128> {
+    /// Number of entries in `PendingClaims`, the bound for paging `get_escalatable_claims`.
+    pub fn count_pending_claims(env: Env) -> u32 {
+        let pending: Vec<u128> = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingClaims)
+            .unwrap_or_else(|| Vec::new(&env));
+        pending.len()
+    }
+
+    /// Pending claim IDs past the escalation threshold, from the window of
+    /// `PendingClaims` starting at `offset` and at most `limit` entries long
+    /// (capped at `MAX_BATCH_SIZE`). Page with `offset += limit` until
+    /// `offset >= count_pending_claims()`.
+    pub fn get_escalatable_claims(env: Env, offset: u32, limit: u32) -> Vec<u128> {
         let pending: Vec<u128> = env
             .storage()
             .instance()
@@ -2678,7 +2733,8 @@ impl ClaimsProcessor {
         let mut cached_product_id: Option<u128> = None;
         let mut cached_threshold: u64 = Self::escalation_threshold(&env, None);
 
-        for i in 0..pending.len() {
+        let end = offset.saturating_add(limit.min(MAX_BATCH_SIZE)).min(pending.len());
+        for i in offset..end {
             let cid = pending.get_unchecked(i);
             if let Some(claim) = env
                 .storage()
@@ -2809,7 +2865,6 @@ impl ClaimsProcessor {
         claim_id: u128,
         id_type: Symbol,
     ) {
-        attester.require_auth();
         Self::require_admin_or_attester(&env, &attester);
 
         let mut claim: Claim = env
@@ -3099,6 +3154,15 @@ impl ClaimsProcessor {
         }
     }
 
+    fn require_oracle_batch_within_limit(
+        env: &Env,
+        queries: &Vec<parashield_oracle_verifier::OracleReadingQuery>,
+    ) {
+        if queries.len() > MAX_ORACLE_VERIFY_BATCH {
+            panic_with_error!(env, Error::BatchTooLarge);
+        }
+    }
+
     fn require_keeper(env: &Env, caller: &Address) {
         let authorized: bool = env.storage().persistent()
             .get(&StorageKey::Keeper(caller.clone()))
@@ -3122,6 +3186,7 @@ impl ClaimsProcessor {
 
     /// Panic unless `caller` is the admin or an authorized attester.
     fn require_admin_or_attester(env: &Env, caller: &Address) {
+        caller.require_auth();
         let admin: Address = env.storage().instance()
             .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
@@ -3296,10 +3361,16 @@ impl ClaimsProcessor {
             && cfg.coverage_score > 0
             && history.max_coverage_ever > 0
         {
-            let threshold = history
+            // An overflowing threshold is beyond any representable amount; treat it as anomalous
+            // rather than saturating to i128::MAX, which would silently disable the rule.
+            let anomalous = match history
                 .max_coverage_ever
-                .saturating_mul(cfg.coverage_anomaly_multiplier as i128);
-            if coverage_amount > threshold {
+                .checked_mul(cfg.coverage_anomaly_multiplier as i128)
+            {
+                Some(threshold) => coverage_amount > threshold,
+                None => true,
+            };
+            if anomalous {
                 score = score.saturating_add(cfg.coverage_score);
                 flags |= FRAUD_FLAG_COVERAGE;
             }

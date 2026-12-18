@@ -30,7 +30,7 @@ pub use types::*;
 
 // ─── Storage TTL ──────────────────────────────────────────────────────────────
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
-use parashield_common::{TTL_THRESHOLD, TTL_EXTEND_TO, ADMIN_TRANSFER_TIMELOCK};
+use parashield_common::{ADMIN_TRANSFER_TIMELOCK, MAX_ORACLE_VERIFY_BATCH, TTL_EXTEND_TO, TTL_THRESHOLD};
 
 /// Maximum number of registered oracles. Bounds the median aggregation loop and
 /// the worst-case weighted sum (MAX_ORACLES * max_weight * max_value) so it
@@ -249,6 +249,18 @@ enum StorageKey {
     /// (data_type, key) stream — used to enforce `MinSubmitInterval` per stream
     /// rather than across all keys of a data_type (issue #834).
     LastKeySubmission(Symbol, Symbol, Address),
+    /// Expected maximum silence window (seconds) before withholding data incurs
+    /// a missed-slot penalty (#1000). 0 or unset = disabled.
+    HeartbeatInterval,
+    /// Optional stake slash for missed heartbeat slots; falls back to `StaleSlashAmount`.
+    HeartbeatSlashAmount,
+    /// Optional reputation penalty for missed heartbeat slots; falls back to `StaleReputationPenalty`.
+    HeartbeatReputationPenalty,
+    /// Registration timestamp (u64) for `(data_type, oracle)` so newly registered
+    /// oracles cannot evade missed-slot penalties by never submitting.
+    OracleRegisteredAt(Symbol, Address),
+    /// Ledger timestamp when a missed-slot penalty was last applied for `(data_type, oracle)`.
+    LastHeartbeatPenalty(Symbol, Address),
 }
 
 // ─── Errors ───────────────────────────────────────────────────────────────────
@@ -306,6 +318,8 @@ pub enum Error {
     /// key) tuple. Readings for a single stream must advance monotonically or
     /// a stale reading can overwrite a fresher one (issue #775).
     StaleReadingTimestamp = 37,
+    /// More than `MAX_ORACLE_VERIFY_BATCH` queries in one batch (issue #982).
+    BatchTooLarge = 38,
 }
 
 // ─── Contract ─────────────────────────────────────────────────────────────────
@@ -430,6 +444,11 @@ impl OracleVerifier {
             list.push_back(oracle.clone());
             env.storage().instance().set(&StorageKey::OracleList(data_type.clone()), &list);
         }
+
+        let reg_key = StorageKey::OracleRegisteredAt(data_type.clone(), oracle.clone());
+        let reg_ts = env.ledger().timestamp();
+        env.storage().persistent().set(&reg_key, &reg_ts);
+        env.storage().persistent().extend_ttl(&reg_key, TTL_THRESHOLD, TTL_EXTEND_TO);
 
         env.events().publish(
             (Symbol::new(&env, "oracle_added"),),
@@ -580,7 +599,11 @@ impl OracleVerifier {
             }
         }
         let mut deactivated: Vec<Address> = Vec::new(&env);
+        let interval = Self::heartbeat_interval_secs(&env);
         for oracle in to_deactivate.iter() {
+            if interval > 0 {
+                let _ = Self::apply_missed_slot_penalty_inner(&env, &data_type, &oracle);
+            }
             Self::deactivate_oracle(&env, &data_type, &oracle);
             env.events().publish(
                 (Symbol::new(&env, "oracle_auto_deactivated"),),
@@ -2184,7 +2207,172 @@ impl OracleVerifier {
             .get(&StorageKey::StaleReputationPenalty)
             .unwrap_or(0);
 
-        // Slash stake (capped by current balance).
+        let (slashed, reputation_lost) =
+            Self::apply_penalty_internal(env, oracle, data_type, slash_amount, rep_penalty);
+
+        // Reset the counter so the next stale submission starts a fresh
+        // window rather than triggering the penalty on every subsequent
+        // stale point. This is analogous to how the existing `slash_oracle`
+        // is one-shot per admin call rather than every-block.
+        env.storage().persistent().set(&count_key, &0u32);
+
+        env.events().publish(
+            (Symbol::new(env, "stale_penalty_applied"),),
+            StalePenaltyApplied {
+                oracle: oracle.clone(),
+                data_type: data_type.clone(),
+                count,
+                slashed,
+                reputation_lost,
+            },
+        );
+    }
+
+    /// Configure the heartbeat interval (seconds) after which withholding
+    /// submissions incurs a missed-slot penalty (#1000). `0` disables it.
+    pub fn set_heartbeat_interval(env: Env, admin: Address, interval: u64) {
+        Self::require_admin(&env, &admin);
+        env.storage()
+            .instance()
+            .set(&StorageKey::HeartbeatInterval, &interval);
+        env.events().publish(
+            (Symbol::new(&env, "heartbeat_interval_updated"),),
+            HeartbeatIntervalUpdated { interval },
+        );
+    }
+
+    /// Configured heartbeat interval in seconds (`0` = disabled).
+    pub fn get_heartbeat_interval(env: Env) -> u64 {
+        Self::heartbeat_interval_secs(&env)
+    }
+
+    /// Configure dedicated slash/reputation penalties for missed heartbeat slots.
+    pub fn set_missed_slot_penalty(
+        env: Env,
+        admin: Address,
+        slash_amount: i128,
+        reputation_lost: u32,
+    ) {
+        Self::require_admin(&env, &admin);
+        if slash_amount < 0 {
+            panic_with_error!(&env, Error::InvalidStakeAmount);
+        }
+        if reputation_lost > 1_000 {
+            panic_with_error!(&env, Error::InvalidReputation);
+        }
+        env.storage()
+            .instance()
+            .set(&StorageKey::HeartbeatSlashAmount, &slash_amount);
+        env.storage()
+            .instance()
+            .set(&StorageKey::HeartbeatReputationPenalty, &reputation_lost);
+    }
+
+    /// Permissionless enforcement for oracles that withhold data past
+    /// `HeartbeatInterval`, ensuring silent operators cannot evade stale
+    /// penalties by withholding submissions altogether. Returns `(slashed, reputation_lost)`.
+    pub fn penalize_missed_heartbeat(
+        env: Env,
+        data_type: Symbol,
+        oracle: Address,
+    ) -> (i128, u32) {
+        let entry: OracleEntry = env
+            .storage()
+            .persistent()
+            .get(&StorageKey::Oracle(data_type.clone(), oracle.clone()))
+            .unwrap_or_else(|| panic_with_error!(&env, Error::OracleNotRegistered));
+        if !entry.active {
+            panic_with_error!(&env, Error::OracleNotRegistered);
+        }
+        Self::apply_missed_slot_penalty_inner(&env, &data_type, &oracle)
+    }
+
+    fn heartbeat_interval_secs(env: &Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&StorageKey::HeartbeatInterval)
+            .unwrap_or(0)
+    }
+
+    fn apply_missed_slot_penalty_inner(
+        env: &Env,
+        data_type: &Symbol,
+        oracle: &Address,
+    ) -> (i128, u32) {
+        let interval = Self::heartbeat_interval_secs(env);
+        if interval == 0 {
+            return (0, 0);
+        }
+        let now = env.ledger().timestamp();
+        let baseline: u64 = env
+            .storage()
+            .persistent()
+            .get::<_, u64>(&StorageKey::LastSubmission(data_type.clone(), oracle.clone()))
+            .or_else(|| {
+                env.storage()
+                    .persistent()
+                    .get::<_, u64>(&StorageKey::OracleRegisteredAt(
+                        data_type.clone(),
+                        oracle.clone(),
+                    ))
+            })
+            .unwrap_or(now);
+        let penalty_key = StorageKey::LastHeartbeatPenalty(data_type.clone(), oracle.clone());
+        let last_penalized: u64 = env.storage().persistent().get(&penalty_key).unwrap_or(baseline);
+        let active_since = baseline.max(last_penalized);
+        if now <= active_since.saturating_add(interval) {
+            return (0, 0);
+        }
+
+        let slash_amount: i128 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::HeartbeatSlashAmount)
+            .unwrap_or_else(|| {
+                env.storage()
+                    .instance()
+                    .get(&StorageKey::StaleSlashAmount)
+                    .unwrap_or(0)
+            });
+        let rep_penalty: u32 = env
+            .storage()
+            .instance()
+            .get(&StorageKey::HeartbeatReputationPenalty)
+            .unwrap_or_else(|| {
+                env.storage()
+                    .instance()
+                    .get(&StorageKey::StaleReputationPenalty)
+                    .unwrap_or(0)
+            });
+
+        let (slashed, reputation_lost) =
+            Self::apply_penalty_internal(env, oracle, data_type, slash_amount, rep_penalty);
+        env.storage().persistent().set(&penalty_key, &now);
+        env.storage()
+            .persistent()
+            .extend_ttl(&penalty_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+
+        env.events().publish(
+            (Symbol::new(env, "missed_slot_penalty_applied"),),
+            MissedSlotPenaltyApplied {
+                oracle: oracle.clone(),
+                data_type: data_type.clone(),
+                last_active_ts: active_since,
+                interval,
+                slashed,
+                reputation_lost,
+            },
+        );
+        (slashed, reputation_lost)
+    }
+
+    fn apply_penalty_internal(
+        env: &Env,
+        oracle: &Address,
+        data_type: &Symbol,
+        slash_amount: i128,
+        rep_penalty: u32,
+    ) -> (i128, u32) {
         let stake_key = StorageKey::OracleStakeAmt(data_type.clone(), oracle.clone());
         let current_stake: i128 = env.storage().persistent().get(&stake_key).unwrap_or(0);
         let slashed = if slash_amount > 0 && current_stake > 0 {
@@ -2212,7 +2400,6 @@ impl OracleVerifier {
             0
         };
 
-        // Drop reputation (clamped to 0).
         let rep_key = StorageKey::Reputation(data_type.clone(), oracle.clone());
         let reputation_lost = if rep_penalty > 0 {
             let mut rep: OracleReputation =
@@ -2236,22 +2423,7 @@ impl OracleVerifier {
             0
         };
 
-        // Reset the counter so the next stale submission starts a fresh
-        // window rather than triggering the penalty on every subsequent
-        // stale point. This is analogous to how the existing `slash_oracle`
-        // is one-shot per admin call rather than every-block.
-        env.storage().persistent().set(&count_key, &0u32);
-
-        env.events().publish(
-            (Symbol::new(env, "stale_penalty_applied"),),
-            StalePenaltyApplied {
-                oracle: oracle.clone(),
-                data_type: data_type.clone(),
-                count,
-                slashed,
-                reputation_lost,
-            },
-        );
+        (slashed, reputation_lost)
     }
 
     /// Clear the stale-submission counter for this oracle + data_type. Called
@@ -3086,10 +3258,17 @@ impl OracleVerifier {
 
     /// Batch-verify multiple oracle readings in a single invocation (#683).
     /// Eliminates per-reading cross-contract call overhead for complex claims.
+    ///
+    /// Panics with `BatchTooLarge` above `MAX_ORACLE_VERIFY_BATCH` queries so an
+    /// oversized batch fails with a typed error instead of exhausting the
+    /// network's per-transaction limits (issue #982).
     pub fn batch_verify_fresh(
         env: Env,
         queries: Vec<OracleReadingQuery>,
     ) -> Vec<bool> {
+        if queries.len() > MAX_ORACLE_VERIFY_BATCH {
+            panic_with_error!(&env, Error::BatchTooLarge);
+        }
         let mut results = Vec::new(&env);
         for i in 0..queries.len() {
             let q = queries.get_unchecked(i);

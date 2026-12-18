@@ -227,6 +227,76 @@ fn test_first_depositor_inflation_attack_mitigated() {
 }
 
 #[test]
+fn first_depositor_bootstrap_prevents_inflation_and_preserves_dead_shares() {
+    let (env, pool, usdc_id, _, _, lp1) = setup();
+    let min_deposit = 100_000i128; // MIN_DEPOSIT
+
+    let lp1_shares = pool.deposit(&lp1, &min_deposit, &0i128, &false);
+    assert_eq!(lp1_shares, min_deposit * 1_000_000_000 - 1_000);
+    assert_eq!(pool.get_stats().total_shares, min_deposit * 1_000_000_000);
+
+    // Direct token donation cannot skew internal share accounting.
+    let lp2 = Address::generate(&env);
+    let lp2_deposit = 100_000_000i128; // 10 USDC
+    soroban_sdk::token::StellarAssetClient::new(&env, &usdc_id).mint(&lp2, &lp2_deposit);
+    token::Client::new(&env, &usdc_id).transfer(&lp1, &pool.address, &10_000_000_000i128);
+
+    let lp2_shares = pool.deposit(&lp2, &lp2_deposit, &0i128, &false);
+    assert_eq!(lp2_shares, lp2_deposit * 1_000_000_000);
+
+    // Redeeming LP2's shares returns LP2's full deposit (no dilution theft),
+    // and redeeming LP1 leaves dead shares permanently locked (`>= 1_000`).
+    let lp2_out = pool.withdraw(&lp2, &lp2_shares);
+    assert_eq!(lp2_out, lp2_deposit);
+    pool.withdraw(&lp1, &lp1_shares);
+    assert!(pool.get_stats().total_shares >= 1_000);
+}
+
+#[test]
+fn zero_deposited_with_dead_shares_recovers_cleanly() {
+    let (env, pool, _, _, _, lp1) = setup();
+    // Simulate a pool whose backing total_deposited was depleted while only the
+    // unowned dead shares (1_000) remain in TotalShares.
+    env.as_contract(&pool.address, || {
+        env.storage()
+            .instance()
+            .set(&crate::StorageKey::TotalDeposited, &0i128);
+        env.storage()
+            .instance()
+            .set(&crate::StorageKey::TotalShares, &1_000i128);
+    });
+
+    let amt = 500_000i128;
+    let shares = pool.deposit(&lp1, &amt, &0i128, &false);
+    assert_eq!(shares, amt * 1_000_000_000 - 1_000);
+    let stats = pool.get_stats();
+    assert_eq!(stats.total_deposited, amt);
+    assert_eq!(stats.total_shares, amt * 1_000_000_000);
+}
+
+#[test]
+fn zero_share_supply_with_preexisting_deposits_blocks_capture() {
+    let (env, pool, _, _, _, lp1) = setup();
+    let preexisting = 1_000_000i128;
+    env.as_contract(&pool.address, || {
+        env.storage()
+            .instance()
+            .set(&crate::StorageKey::TotalDeposited, &preexisting);
+        env.storage()
+            .instance()
+            .set(&crate::StorageKey::TotalShares, &0i128);
+    });
+
+    let deposit_amt = 200_000i128;
+    let shares = pool.deposit(&lp1, &deposit_amt, &0i128, &false);
+    let stats = pool.get_stats();
+    assert_eq!(stats.total_deposited, preexisting + deposit_amt);
+    // Redeemer must only recover at most their own contribution, never preexisting funds.
+    let redeemed = pool.withdraw(&lp1, &shares);
+    assert!(redeemed <= deposit_amt);
+}
+
+#[test]
 fn second_deposit_proportional_shares() {
     let (env, pool, usdc_id, _admin, _, lp1) = setup();
     let lp2 = Address::generate(&env);
@@ -435,6 +505,29 @@ fn double_release_fails() {
     pool.lock_for_policy(&admin, &99u128, &50_0000000i128);
     pool.release_for_claim(&admin, &99u128);
     pool.release_for_claim(&admin, &99u128); // already released
+}
+
+#[test]
+fn release_for_claim_is_single_shot_and_blocks_expiry_release() {
+    let (_, pool, _, admin, _, lp1) = setup();
+    pool.deposit(&lp1, &200_0000000i128, &0i128, &false);
+    pool.lock_for_policy(&admin, &77u128, &60_0000000i128);
+    assert_eq!(pool.get_stats().total_locked, 60_0000000i128);
+
+    pool.release_for_claim(&admin, &77u128);
+    assert_eq!(pool.get_stats().total_locked, 0);
+    assert!(pool.get_lock(&77u128).released);
+
+    // Second release_for_claim and any follow-up release_for_expiry are both rejected.
+    assert_eq!(
+        pool.try_release_for_claim(&admin, &77u128),
+        Err(Ok(Error::AlreadyReleased))
+    );
+    assert_eq!(
+        pool.try_release_for_expiry(&admin, &77u128),
+        Err(Ok(Error::AlreadyReleased))
+    );
+    assert_eq!(pool.get_stats().total_locked, 0);
 }
 
 // ── expiry lock release (Issue #11) ─────────────────────────────────────────────

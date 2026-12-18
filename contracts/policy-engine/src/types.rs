@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, String, Symbol};
+use soroban_sdk::{contracttype, Address, String, Symbol, Vec};
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -274,6 +274,14 @@ pub struct UpgradeApproved {
 pub struct PendingUpgrade {
     pub new_wasm_hash: soroban_sdk::BytesN<32>,
     pub new_version: u32,
+    pub approvals: Vec<Address>,
+}
+
+/// A pending admin-change proposal awaiting guardian approvals.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingAdminChange {
+    pub new_admin: Address,
     pub approvals: Vec<Address>,
 }
 

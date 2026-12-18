@@ -76,6 +76,14 @@ that share an oracle key during the same window. Purchases using different oracl
 keys have independent windows; there is no global or per-buyer concurrent-policy
 cap.
 
+## Product Coverage Bounds
+
+`PolicyEngine::create_product` enforces `0 < coverage_min < coverage_max`
+(`Error::InvalidCoverageRange`). Equal bounds (`coverage_min == coverage_max`,
+zero-width range) are intentionally rejected alongside inverted or non-positive
+bounds; products requiring a fixed payout should set `coverage_max` strictly
+greater than `coverage_min`.
+
 
 ## Cross-Contract Interactions
 

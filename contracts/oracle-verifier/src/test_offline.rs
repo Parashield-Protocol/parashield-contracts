@@ -233,3 +233,45 @@ fn paused_data_type_rejects_aggregation_views_used_by_claims() {
     };
     client.verify_trigger_fresh(&weather(), &key(), &cond, &1_000_000u64);
 }
+
+// ── Heartbeat / missed-slot penalty (#1000) ──────────────────────────────────
+
+#[test]
+fn missed_heartbeat_penalizes_withholding_and_prevents_gaming() {
+    let (env, admin, client) = setup();
+    let token_id = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let treasury = Address::generate(&env);
+    client.set_stake_token(&admin, &token_id);
+    client.set_slash_treasury(&admin, &treasury);
+    client.set_min_stake(&admin, &100_0000000i128);
+    client.set_heartbeat_interval(&admin, &LIMIT);
+    client.set_missed_slot_penalty(&admin, &25_0000000i128, &100u32);
+
+    let oracle = Address::generate(&env);
+    soroban_sdk::token::StellarAssetClient::new(&env, &token_id).mint(&oracle, &500_0000000i128);
+    client.stake(&oracle, &weather(), &200_0000000i128);
+    client.add_oracle(&admin, &oracle, &weather(), &50u32);
+
+    // Within heartbeat interval: no penalty applies.
+    advance(&env, LIMIT);
+    assert_eq!(client.penalize_missed_heartbeat(&weather(), &oracle), (0, 0));
+
+    // Withholding submissions past the interval incurs missed-slot penalty even
+    // if the oracle never submitted once.
+    advance(&env, 1);
+    let (slashed, rep_lost) = client.penalize_missed_heartbeat(&weather(), &oracle);
+    assert_eq!(slashed, 25_0000000i128);
+    assert_eq!(rep_lost, 100);
+    assert_eq!(client.get_oracle_stake(&weather(), &oracle), 175_0000000i128);
+    assert_eq!(client.get_reputation(&weather(), &oracle).score, 400);
+
+    // Cannot double-charge within the same missed-slot window.
+    assert_eq!(client.penalize_missed_heartbeat(&weather(), &oracle), (0, 0));
+
+    // Submitting fresh data resets the missed-slot clock.
+    submit(&env, &client, &oracle, 25_000_000);
+    advance(&env, LIMIT);
+    assert_eq!(client.penalize_missed_heartbeat(&weather(), &oracle), (0, 0));
+}

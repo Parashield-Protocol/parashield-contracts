@@ -426,3 +426,87 @@ fn batch_process_claims_returns_mismatch_for_only_the_bad_claim() {
     );
     assert_eq!(balance(&w, &buyer_bad), bad_before.buyer_balance);
 }
+
+#[test]
+fn batch_process_claims_overrides_isolates_coverage_mismatch() {
+    let w = deploy();
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let (buyer_a, policy_a) = buy_policy(&w);
+    let (buyer_bad, policy_bad) = buy_policy(&w);
+    let claim_a = cp.submit_claim(&buyer_a, &policy_a);
+    let claim_bad = cp.submit_claim(&buyer_bad, &policy_bad);
+    submit_rainfall(&w, DROUGHT_MM);
+    corrupt_claim_coverage(&w, claim_bad, COVERAGE * 2);
+
+    let before_a = balance(&w, &buyer_a);
+    let bad_before = snapshot(&w, claim_bad, policy_bad, &buyer_bad);
+    let results = cp.batch_process_claims_overrides(
+        &w.keeper,
+        &soroban_sdk::vec![&w.env, (claim_a, Some(5_000u32)), (claim_bad, None)],
+    );
+
+    assert_eq!(results.len(), 2);
+    assert_eq!(results.get_unchecked(0), (claim_a, ClaimResult::PartiallyPaid));
+    assert_eq!(results.get_unchecked(1), (claim_bad, ClaimResult::CoverageMismatch));
+    assert_eq!(balance(&w, &buyer_a), before_a + COVERAGE / 2);
+    assert_eq!(cp.get_claim(&claim_bad), bad_before.claim);
+}
+
+#[test]
+fn identity_requirement_gates_settlement_and_delayed_payout() {
+    let w = deploy();
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    cp.require_identity_for_category(&w.admin, &w.product_id, &symbol_short!("kyc"));
+
+    let (buyer, policy_id) = buy_policy(&w);
+    let claim_id = cp.submit_claim(&buyer, &policy_id);
+    submit_rainfall(&w, DROUGHT_MM);
+
+    // Settlement fails while claimant identity is unverified (#994).
+    assert_eq!(
+        contract_error(cp.try_process_claim(&w.keeper, &claim_id, &None)),
+        Some(Error::IdentityNotVerified as u32),
+    );
+    assert_eq!(cp.get_claim(&claim_id).status, ClaimStatus::Pending);
+
+    // Attesting identity allows delayed payout flow to approve, then gating remains
+    // consistent at claim_payout time.
+    cp.set_payout_delay(&w.admin, &3600u64);
+    cp.verify_claimant_identity(&w.admin, &claim_id, &symbol_short!("kyc"));
+    assert_eq!(cp.process_claim(&w.keeper, &claim_id, &None), ClaimResult::Paid);
+
+    w.env.ledger().with_mut(|l| l.timestamp += 3601);
+    let before = balance(&w, &buyer);
+    let paid = cp.claim_payout(&claim_id);
+    assert_eq!(paid, COVERAGE);
+    assert_eq!(balance(&w, &buyer), before + COVERAGE);
+}
+
+#[test]
+fn submit_claim_evidence_appends_and_enforces_combined_limit() {
+    let w = deploy();
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let (buyer, policy_id) = buy_policy(&w);
+    let claim_id = cp.submit_claim(&buyer, &policy_id);
+
+    let ev1 = soroban_sdk::Bytes::from_slice(&w.env, &[1u8; 32]);
+    let ev2 = soroban_sdk::Bytes::from_slice(&w.env, &[2u8; 32]);
+    cp.submit_claim_evidence(&claim_id, &buyer, &soroban_sdk::vec![&w.env, ev1.clone()]);
+    cp.submit_claim_evidence(&claim_id, &buyer, &soroban_sdk::vec![&w.env, ev2.clone()]);
+
+    let stored = cp.get_claim_evidence(&claim_id);
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored.get_unchecked(0), ev1);
+    assert_eq!(stored.get_unchecked(1), ev2);
+
+    // Attempting to exceed MAX_EVIDENCE_FILES across combined submissions fails.
+    let mut overflow_batch = soroban_sdk::Vec::new(&w.env);
+    for b in 3u8..12u8 {
+        overflow_batch.push_back(soroban_sdk::Bytes::from_slice(&w.env, &[b; 32]));
+    }
+    assert_eq!(
+        contract_error(cp.try_submit_claim_evidence(&claim_id, &buyer, &overflow_batch)),
+        Some(Error::EvidenceLimitExceeded as u32),
+    );
+    assert_eq!(cp.get_claim_evidence(&claim_id).len(), 2);
+}

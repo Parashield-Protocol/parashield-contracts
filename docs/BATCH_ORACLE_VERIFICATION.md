@@ -40,3 +40,29 @@ In our integration benchmark (`contracts/claims-processor/tests/batch_oracle_ver
 ### Key Benefits
 - **Instruction Budget Headroom**: Leaves ample instruction budget for token transfers, coverage releases, and dispute window handling.
 - **Atomic Freshness Check**: Verifies all relevant feeds within the exact same ledger timestamp without TOCTOU drift between separate transactions.
+
+---
+
+## Batch Size Limit (Issue #982)
+
+A batch may contain at most `MAX_ORACLE_VERIFY_BATCH` (4) readings. The
+constant is defined in `parashield-common`. `batch_verify_fresh`,
+`batch_verify_oracle_readings`, `verify_readings_individual` and
+`process_multi_reading_claim` reject a larger batch with `BatchTooLarge`.
+
+The limit comes from contract event size, not CPU. Each reading emits one
+`reputation_updated` event per contributing oracle, and a data type can have 10
+oracles. The figures below are for a full `process_multi_reading_claim`
+settlement in the worst case: 10 oracles per reading, a separate data type for
+each reading, and 32-byte symbols.
+
+| Resource | 4 readings | 5 readings | Mainnet limit per transaction |
+| :--- | ---: | ---: | ---: |
+| Event bytes | 13,436 | **16,536** | 16,384 |
+| Write entries | 51 | 61 | 200 |
+| CPU instructions (native) | 18.8M | 26.3M | 400M |
+
+The mainnet limits were read from the live network configuration on 2026-12-18.
+The measurements run the contracts natively, so they leave out the cost of Wasm
+execution. `contracts/claims-processor/tests/batch_oracle_limits.rs` checks the
+maximum batch against these limits; run it before raising the constant.

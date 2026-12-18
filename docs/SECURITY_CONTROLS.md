@@ -39,11 +39,106 @@ require approval from an existing set. `guardian_config_proposed` and
 `guardian_config_approved` report the change and approval progress;
 `guardians_updated` is emitted only when the change takes effect.
 
+## Upgrade and admin-transfer controls across contracts
+
+claims-processor, policy-engine, risk-pool and oracle-verifier share one
+pattern, checked by a single suite that runs against all four:
+`contracts/claims-processor/tests/upgrade_guardian_suite.rs`.
+
+- With a guardian threshold of 0, the admin upgrades alone. Otherwise
+  `upgrade` only records a proposal, and the WASM is replaced when the
+  threshold is reached through `approve_upgrade`.
+- `propose_new_admin` follows the same rule through `approve_admin_change`.
+  The 48-hour `ADMIN_TRANSFER_TIMELOCK` (defined once, in `parashield-common`)
+  starts when the transfer is armed: at the proposal without guardians, or at
+  the final approval with them.
+- A guardian can approve once. A pending admin change cannot be replaced, only
+  withdrawn with `cancel_pending_admin_change`.
+
+The contracts still differ in how the guardian set itself is protected:
+
+| Contract | What the admin can do alone after guardians are configured |
+|---|---|
+| claims-processor | Lower the threshold to 1 with `set_guardian_threshold`. Replacing the set needs guardian approval. |
+| risk-pool | Add guardians or set any threshold, including 0, with `set_guardians`. Removing a guardian needs guardian approval. |
+| policy-engine | Replace or clear the set with `set_guardians`. |
+| oracle-verifier | Replace or clear the set with `set_guardians`. |
+
+Until these are aligned, the guardian multisig does not fully protect against
+a compromised admin key: the admin can first weaken the guardian set and then
+upgrade or transfer.
+
 ## Policy expiration event
 
 When the authorized claims processor expires a policy, PolicyEngine emits the
 `policy_expired` event with a `PolicyExpired` payload containing `policy_id`
 (`u128`) and `timestamp` (`u64`, the current ledger timestamp).
+
+## Claims processor authorization matrix
+
+"Signature" means the named address must authorize the call
+(`require_auth`). A keeper is an address the admin registered with
+`add_keeper`; the admin is not a keeper unless registered. Functions marked
+"Pausable" fail with `Paused` while the contract is paused.
+
+### Settlement
+
+| Function | Who can call | Signature | Pausable |
+|---|---|---|---|
+| `process_claim`, `batch_process_claims`, `batch_process_claims_overrides` | Keeper | Keeper | Yes |
+| `process_multi_reading_claim` | Keeper | Keeper | Yes |
+| `auto_process`, `batch_auto_process` | Keeper | Keeper | Yes |
+| `schedule_installments` | Keeper | Keeper | Yes |
+| `claim_installment` | Claimant of the claim | Claimant | Yes |
+| `claim_payout`, `claim_payout_to`, `claim_payout_with_token` | Anyone | None | Yes |
+
+`process_claim` and `auto_process` have the same auth model. They differ in
+input: `process_claim` evaluates a claim that was already submitted, while
+`auto_process` takes a policy ID and needs no earlier `submit_claim`.
+
+The `claim_payout*` functions are permissionless by design. The amount and
+recipient were fixed at approval, so a caller can only trigger a transfer that
+is already due.
+
+In `process_multi_reading_claim` the keeper supplies the oracle queries, and
+the contract does not check them against the product's trigger. Keepers are
+therefore trusted to choose the outcome of claims they settle this way.
+
+### Claims and disputes
+
+| Function | Who can call | Signature | Pausable |
+|---|---|---|---|
+| `submit_claim`, `submit_claim_with_ref`, `submit_claim_with_type`, `batch_submit_claims` | Policyholder; the admin is refused | Claimant | Yes |
+| `submit_claim_evidence` | Claimant of the claim | Claimant | Yes |
+| `dispute_claim` | Claimant or policyholder | Caller | Yes |
+| `escalate_claim` | Anyone, once the claim passes the escalation threshold | Caller | Yes |
+| `resolve_dispute` | Admin | Admin | Yes |
+| `reject_claim` | Admin | Admin | No |
+| `verify_claimant_identity` | Admin or authorized attester | Caller | No |
+
+### Oracle checks
+
+| Function | Who can call | Signature | Pausable |
+|---|---|---|---|
+| `batch_verify_oracle_readings`, `verify_readings_individual` | Anyone | None | No |
+
+These are not read-only. Each reading updates the contributing oracles'
+reputation in oracle-verifier, using the tolerance the caller passed in.
+
+### Administration
+
+| Function | Who can call | Signature | Pausable |
+|---|---|---|---|
+| `initialize` | Anyone, once; the named admin must sign | Admin | No |
+| `add_keeper`, `remove_keeper`, `register_claim_type` | Admin | Admin | No |
+| `pause`, `resume` | Admin | Admin | No |
+| `set_dispute_window`, `set_dispute_deadline`, `set_claim_deadline`, `set_payout_delay`, `set_escalation_threshold`, `set_category_escalation`, `set_fraud_config` | Admin | Admin | No |
+| `require_identity_for_category`, `remove_identity_requirement`, `add_authorized_attester`, `remove_authorized_attester` | Admin | Admin | No |
+| `upgrade`, `cancel_pending_upgrade`, `propose_new_admin`, `cancel_pending_admin_change`, `set_guardians`, `set_guardian_threshold` | Admin | Admin | No |
+| `approve_upgrade`, `approve_admin_change`, `approve_guardian_config` | Guardian | Guardian | No |
+| `accept_admin` | Proposed admin, after the timelock | Proposed admin | No |
+
+All `get_*`, `is_*` and `count_*` functions are read-only and open to anyone.
 
 ## Claim dispute windows
 

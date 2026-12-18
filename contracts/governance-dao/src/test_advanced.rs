@@ -7,6 +7,7 @@ extern crate std;
 use crate::test::setup;
 
 use soroban_sdk::{
+    contract, contractimpl,
     testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
     token, Address, Bytes, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
@@ -1120,4 +1121,126 @@ fn impact_multipliers_upgrade_threshold_boundaries() {
     );
     assert_eq!(dao.get_proposal(&up_above).deposit, upgrade_req);
     assert_eq!(tok.balance(&p_above), 1);
+}
+
+// ── Re-entrancy execution guard (#1001) & snapshot voting power (#1002) ─────
+
+#[contract]
+pub struct ReentrantTarget;
+
+#[contractimpl]
+impl ReentrantTarget {
+    pub fn drain(env: Env, dao_addr: Address, proposal_id: u64) -> u32 {
+        let count_key = soroban_sdk::symbol_short!("calls");
+        let calls: u32 = env.storage().instance().get(&count_key).unwrap_or(0);
+        env.storage().instance().set(&count_key, &(calls + 1));
+
+        // Attempt re-entrant execution while target invocation is in flight;
+        // must fail with AlreadyExecuted because CEI persists Executed first.
+        let dao = GovernanceDaoClient::new(&env, &dao_addr);
+        let reenter = dao.try_execute(&proposal_id);
+        assert_eq!(reenter, Err(Ok(Error::AlreadyExecuted)));
+
+        10_000
+    }
+
+    pub fn call_count(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&soroban_sdk::symbol_short!("calls"))
+            .unwrap_or(0)
+    }
+}
+
+#[test]
+fn execute_sets_executed_before_external_call_and_blocks_reentrancy() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_750_000_000);
+    env.mock_all_auths();
+
+    let (dao, _admin, voter, _target) = make_dao(&env);
+    let reentrant_id = env.register(ReentrantTarget, ());
+    let mut args: Vec<Val> = Vec::new(&env);
+    args.push_back(dao.address.clone().into_val(&env));
+    args.push_back(0u64.into_val(&env));
+
+    let pid = dao.create_proposal(
+        &voter,
+        &Bytes::from_slice(&env, b"Reentrant treasury call"),
+        &reentrant_id,
+        &Symbol::new(&env, "drain"),
+        &args,
+        &Bytes::from_slice(&env, b"Verify CEI prevents re-entrant proposal execution."),
+    );
+    dao.vote(&voter, &pid, &VoteChoice::For);
+    env.ledger()
+        .with_mut(|l| l.timestamp += VOTING_PERIOD + (24 * 3600) + 1);
+    dao.finalize(&pid);
+
+    dao.execute(&pid);
+    assert_eq!(dao.get_proposal(&pid).status, ProposalStatus::Executed);
+    assert_eq!(ReentrantTargetClient::new(&env, &reentrant_id).call_count(), 1);
+
+    // Subsequent execute / execute_proposal calls must fail with AlreadyExecuted.
+    assert_eq!(dao.try_execute(&pid), Err(Ok(Error::AlreadyExecuted)));
+    assert_eq!(dao.try_execute_proposal(&pid), Err(Ok(Error::AlreadyExecuted)));
+}
+
+#[test]
+fn vote_uses_snapshot_balance_at_proposal_start_not_flash_balance() {
+    let env = Env::default();
+    let t0 = 1_750_000_000u64;
+    env.ledger().set_timestamp(t0);
+    env.mock_all_auths();
+
+    let (dao, admin, proposer, target) = make_dao(&env);
+    let voter = Address::generate(&env);
+    let late_voter = Address::generate(&env);
+    let gov = token::StellarAssetClient::new(&env, &dao.get_config().gov_token);
+
+    // voter holds 200_000 SHIELD and checkpoints prior to proposal start.
+    gov.mint(&voter, &200_000_0000000i128);
+    dao.checkpoint_voting_power(&voter);
+
+    env.ledger().set_timestamp(t0 + 100);
+    let args: Vec<Val> = Vec::new(&env);
+    let pid = dao.create_proposal(
+        &proposer,
+        &Bytes::from_slice(&env, b"Snapshot governance vote"),
+        &target,
+        &Symbol::new(&env, "update"),
+        &args,
+        &Bytes::from_slice(&env, b"Verify vote weight uses balance at proposal start."),
+    );
+
+    // After proposal start, mint large flash-loan style balances and re-checkpoint.
+    env.ledger().set_timestamp(t0 + 200);
+    gov.mint(&voter, &2_000_000_0000000i128);
+    dao.checkpoint_voting_power(&voter);
+    gov.mint(&proposer, &2_000_000_0000000i128);
+    gov.mint(&late_voter, &1_000_000_0000000i128);
+    dao.checkpoint_voting_power(&late_voter);
+
+    // voter's weight stays pinned to pre-proposal 200_000 SHIELD.
+    dao.vote(&voter, &pid, &VoteChoice::For);
+    assert_eq!(dao.get_vote(&pid, &voter).unwrap().weight, 200_000_0000000i128);
+
+    // proposer's weight stays pinned to creation-time post-deposit snapshot (990_000).
+    dao.vote(&proposer, &pid, &VoteChoice::For);
+    assert_eq!(dao.get_vote(&pid, &proposer).unwrap().weight, 990_000_0000000i128);
+
+    // late_voter only checkpointed after proposal start -> ZeroVoteWeight.
+    assert_eq!(
+        dao.try_vote(&late_voter, &pid, &VoteChoice::For),
+        Err(Ok(Error::ZeroVoteWeight))
+    );
+
+    // In strict snapshot mode, un-checkpointed accounts cannot vote with live balance either.
+    let uncheckpointed = Address::generate(&env);
+    gov.mint(&uncheckpointed, &500_000_0000000i128);
+    dao.set_snapshot_required(&admin, &true);
+    assert_eq!(
+        dao.try_vote(&uncheckpointed, &pid, &VoteChoice::For),
+        Err(Ok(Error::ZeroVoteWeight))
+    );
 }

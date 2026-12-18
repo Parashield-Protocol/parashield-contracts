@@ -101,6 +101,8 @@ enum StorageKey {
     Guardians,
     GuardianThreshold,
     PendingUpgrade,
+    /// A pending admin-transfer proposal awaiting guardian approvals.
+    PendingAdminChange,
     /// Maps category Symbol -> bool (whether registered)
     RegisteredCategory(Symbol),
     /// Vec<Symbol> of all registered categories
@@ -184,6 +186,20 @@ pub enum Error {
     /// Generic rejected input — malformed, out of range, or wrong type.
     InvalidInput = 49,
     PrivilegedAddressCannotBuyPolicy = 50,
+}
+
+/// Guardian multisig errors. These live in their own enum because the contract
+/// spec caps an error enum at 50 cases and [`Error`] is already full. Codes
+/// continue from `Error` so every code this contract returns stays unique.
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum GuardianError {
+    NotGuardian = 51,
+    AlreadyApprovedAction = 52,
+    /// No upgrade or admin change is pending, or the pending one does not match.
+    NoPendingUpgrade = 53,
+    InvalidThreshold = 54,
 }
 
 // SECURITY: 48-hour timelock on critical admin actions (create_product, update_product).
@@ -476,9 +492,12 @@ impl PolicyEngine {
     /// `params.premium_rate_bps` must be 1-5000 (i.e. 0.01% to 50%); `params.coverage_amount` must be positive.
     ///
     /// Coverage must describe a real, buyable range: `0 < coverage_min <
-    /// coverage_max` (issue #567). An inverted or zero-width range would
-    /// publish a product that `buy_policy` can never accept a policy for,
-    /// and a non-positive min would sell free cover.
+    /// coverage_max` (issue #567, #1003). Equal bounds (`coverage_min ==
+    /// coverage_max`, i.e. a zero-width range) and inverted ranges are
+    /// intentionally rejected with `Error::InvalidCoverageRange` so every
+    /// product spans a strictly positive interval; fixed-amount products must set
+    /// `coverage_max` strictly above `coverage_min`, and `coverage_min <= 0` is
+    /// rejected to prevent free cover.
     pub fn create_product(env: Env, admin: Address, params: CreateProductParams) -> u128 {
         Self::require_admin(&env, &admin);
 
@@ -565,9 +584,11 @@ impl PolicyEngine {
         {
             panic_with_error!(&env, Error::InvalidTriggerThreshold);
         }
-        // Coverage bounds must form a valid, positive range: 0 < min < max (issue #736, #567).
-        // Rejects free coverage (min <= 0) and inverted or zero-width ranges (coverage_max < coverage_min).
-        if params.coverage_min <= 0 || params.coverage_max < params.coverage_min || params.coverage_min >= params.coverage_max {
+        // Coverage bounds must form a valid, strictly positive interval:
+        // `0 < coverage_min < coverage_max` (issues #736, #567, #1003).
+        // Intentionally rejects zero-width (`coverage_min == coverage_max`),
+        // inverted (`coverage_max < coverage_min`), and non-positive (`<= 0`) ranges.
+        if params.coverage_min <= 0 || params.coverage_min >= params.coverage_max {
             panic_with_error!(&env, Error::InvalidCoverageRange);
         }
         // Coverage ceiling must be reasonable (issue #616). An unbounded
@@ -823,6 +844,48 @@ impl PolicyEngine {
 
     // ── Policy Lifecycle ──────────────────────────────────────────────────────
 
+    /// Compute a policy premium using the canonical 365-day annualized ceiling formula.
+    ///
+    /// `ceil((coverage_amount * premium_rate_bps * duration_days) / (365 * 10_000))`
+    pub fn calculate_premium(
+        env: Env,
+        coverage_amount: i128,
+        premium_rate_bps: u32,
+        duration_days: u32,
+    ) -> i128 {
+        Self::compute_premium(&env, coverage_amount, premium_rate_bps, duration_days)
+    }
+
+    fn compute_premium(
+        env: &Env,
+        coverage_amount: i128,
+        premium_rate_bps: u32,
+        duration_days: u32,
+    ) -> i128 {
+        if coverage_amount <= 0 {
+            panic_with_error!(env, Error::CoverageOutOfRange);
+        }
+        if duration_days == 0 {
+            panic_with_error!(env, Error::InvalidDurationRange);
+        }
+        if premium_rate_bps == 0 || premium_rate_bps > 5_000 {
+            panic_with_error!(env, Error::InvalidPremiumRate);
+        }
+        let numerator = coverage_amount
+            .checked_mul(premium_rate_bps as i128)
+            .and_then(|v| v.checked_mul(duration_days as i128))
+            .unwrap_or_else(|| panic_with_error!(env, Error::CoverageOutOfRange));
+        let divisor: i128 = 365 * 10_000;
+        let required_premium = numerator
+            .checked_add(divisor - 1)
+            .and_then(|v| v.checked_div(divisor))
+            .unwrap_or_else(|| panic_with_error!(env, Error::CoverageOutOfRange));
+        if required_premium <= 0 {
+            panic_with_error!(env, Error::ZeroPremiumRate);
+        }
+        required_premium
+    }
+
     /// Buy an insurance policy.
     ///
     /// The buyer must have approved this contract to spend `premium` USDC
@@ -1017,29 +1080,13 @@ impl PolicyEngine {
             panic_with_error!(env, Error::CoverageOutOfRange);
         }
 
-        // SECURITY FIX (issue #741): Validate product premium rate is within valid configured bounds (1..=5_000 bps)
-        if product.premium_rate_bps == 0 || product.premium_rate_bps > 5_000 {
-            panic_with_error!(env, Error::InvalidPremiumRate);
-        }
-        
-        // SECURITY FIX: Calculate the required premium based on product parameters.
-        // Ceiling division implements the canonical 365-day annualized formula
-        // and ensures the pool never undercollects by up to 1 stroop per policy.
-        let numerator = coverage_amount
-            .checked_mul(product.premium_rate_bps as i128)
-            .and_then(|v| v.checked_mul(duration_days as i128))
-            .unwrap_or_else(|| panic_with_error!(env, Error::CoverageOutOfRange));
-        let divisor: i128 = 365 * 10_000;
-        // Ceiling integer division: (n + d - 1) / d
-        let required_premium = numerator
-            .checked_add(divisor - 1)
-            .and_then(|v| v.checked_div(divisor))
-            .unwrap_or_else(|| panic_with_error!(env, Error::CoverageOutOfRange));
-
-        // SECURITY FIX (issue #719): Reject zero or negative premium amounts to prevent free coverage
-        if required_premium <= 0 {
-            panic_with_error!(env, Error::ZeroPremiumRate);
-        }
+        // SECURITY FIX: Calculate the required premium using the canonical 365-day annualized ceiling formula.
+        let required_premium = Self::compute_premium(
+            env,
+            coverage_amount,
+            product.premium_rate_bps,
+            duration_days,
+        );
         
         // SECURITY FIX: reject payment if token does not match the product's expected token
         if payment_token != &product.expected_token {
@@ -1289,12 +1336,8 @@ impl PolicyEngine {
         if payout_amount < 0 || payout_amount > policy.coverage_amount {
             panic_with_error!(&env, Error::CoverageOutOfRange);
         }
-        let usdc: Address = env
-            .storage()
-            .instance()
-            .get(&StorageKey::UsdcToken)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
-        let token_client = token::Client::new(&env, &usdc);
+        let product = Self::load_product(env, policy.product_id);
+        let token_client = token::Client::new(&env, &product.expected_token);
         if payout_amount > 0 {
             match token_client.try_transfer(
                 &env.current_contract_address(),
@@ -1697,6 +1740,22 @@ impl PolicyEngine {
         if pending.is_some() {
             panic_with_error!(&env, Error::AdminTransferPending);
         }
+        if env.storage().instance().has(&StorageKey::PendingAdminChange) {
+            panic_with_error!(&env, Error::AdminTransferPending);
+        }
+
+        // Issue #983: same guardian gate as the other three core contracts.
+        if Self::get_guardian_threshold(env.clone()) > 0 {
+            let pending = PendingAdminChange {
+                new_admin,
+                approvals: Vec::new(&env),
+            };
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingAdminChange, &pending);
+            return;
+        }
+
         // Store the proposed admin and arm the timelock (issue #356).
         env.storage()
             .instance()
@@ -1704,6 +1763,55 @@ impl PolicyEngine {
         env.storage()
             .instance()
             .set(&StorageKey::PendingAdminSince, &env.ledger().timestamp());
+    }
+
+    /// Guardian approval for a pending admin-change proposal. Once enough
+    /// guardians have approved (>= threshold) the transfer is armed and the
+    /// `ADMIN_TRANSFER_TIMELOCK` clock starts; `new_admin` must still call
+    /// `accept_admin` (issue #983).
+    pub fn approve_admin_change(env: Env, guardian: Address, new_admin: Address) {
+        guardian.require_auth();
+        let guardians = Self::get_guardians(env.clone());
+        if !guardians.iter().any(|member| member == guardian) {
+            panic_with_error!(&env, GuardianError::NotGuardian);
+        }
+
+        let mut pending: PendingAdminChange = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PendingAdminChange)
+            .unwrap_or_else(|| panic_with_error!(&env, GuardianError::NoPendingUpgrade));
+        if pending.new_admin != new_admin {
+            panic_with_error!(&env, GuardianError::NoPendingUpgrade);
+        }
+        if pending.approvals.iter().any(|member| member == guardian) {
+            panic_with_error!(&env, GuardianError::AlreadyApprovedAction);
+        }
+        pending.approvals.push_back(guardian);
+
+        if pending.approvals.len() >= Self::get_guardian_threshold(env.clone()) {
+            env.storage().instance().remove(&StorageKey::PendingAdminChange);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingAdmin, &new_admin);
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingAdminSince, &env.ledger().timestamp());
+        } else {
+            env.storage()
+                .instance()
+                .set(&StorageKey::PendingAdminChange, &pending);
+        }
+    }
+
+    /// Admin-only: withdraw an admin-change proposal that is still collecting
+    /// guardian approvals. Use `cancel_admin_transfer` once it is armed.
+    pub fn cancel_pending_admin_change(env: Env, admin: Address) {
+        Self::require_admin(&env, &admin);
+        if !env.storage().instance().has(&StorageKey::PendingAdminChange) {
+            panic_with_error!(&env, GuardianError::NoPendingUpgrade);
+        }
+        env.storage().instance().remove(&StorageKey::PendingAdminChange);
     }
 
     /// Cancel a pending admin transfer during the timelock window (#692).
@@ -2238,16 +2346,17 @@ impl PolicyEngine {
         );
     }
 
-    /// Configure guardian approvals required for contract upgrades.
+    /// Configure guardian approvals required for contract upgrades and admin
+    /// transfers.
     pub fn set_guardians(env: Env, admin: Address, guardians: Vec<Address>, threshold: u32) {
         Self::require_admin(&env, &admin);
         if threshold > guardians.len() {
-            panic_with_error!(&env, Error::InvalidThreshold);
+            panic_with_error!(&env, GuardianError::InvalidThreshold);
         }
         for (index, guardian) in guardians.iter().enumerate() {
             for other in guardians.iter().skip(index + 1) {
                 if guardian == other {
-                    panic_with_error!(&env, Error::InvalidThreshold);
+                    panic_with_error!(&env, GuardianError::InvalidThreshold);
                 }
             }
         }
@@ -2283,19 +2392,19 @@ impl PolicyEngine {
         guardian.require_auth();
         let guardians = Self::get_guardians(env.clone());
         if !guardians.iter().any(|member| member == guardian) {
-            panic_with_error!(&env, Error::NotGuardian);
+            panic_with_error!(&env, GuardianError::NotGuardian);
         }
 
         let mut pending: PendingUpgrade = env
             .storage()
             .instance()
             .get(&StorageKey::PendingUpgrade)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NoPendingUpgrade));
+            .unwrap_or_else(|| panic_with_error!(&env, GuardianError::NoPendingUpgrade));
         if pending.new_wasm_hash != new_wasm_hash {
-            panic_with_error!(&env, Error::NoPendingUpgrade);
+            panic_with_error!(&env, GuardianError::NoPendingUpgrade);
         }
         if pending.approvals.iter().any(|member| member == guardian) {
-            panic_with_error!(&env, Error::AlreadyApprovedAction);
+            panic_with_error!(&env, GuardianError::AlreadyApprovedAction);
         }
         pending.approvals.push_back(guardian.clone());
         let threshold = Self::get_guardian_threshold(env.clone());
@@ -2338,7 +2447,7 @@ impl PolicyEngine {
     pub fn cancel_pending_upgrade(env: Env, admin: Address) {
         Self::require_admin(&env, &admin);
         if !env.storage().instance().has(&StorageKey::PendingUpgrade) {
-            panic_with_error!(&env, Error::NoPendingUpgrade);
+            panic_with_error!(&env, GuardianError::NoPendingUpgrade);
         }
         env.storage().instance().remove(&StorageKey::PendingUpgrade);
     }
@@ -2419,7 +2528,10 @@ impl PolicyEngine {
     }
 
     fn normalize_product_name(env: &Env, name: &String) -> String {
-        let source = name.to_string();
+        let mut buf = alloc::vec![0u8; name.len() as usize];
+        name.copy_into_slice(&mut buf);
+        let source = core::str::from_utf8(&buf)
+            .unwrap_or_else(|_| panic_with_error!(env, Error::InvalidInput));
         let normalized: alloc::string::String =
             source.nfkc().flat_map(char::to_lowercase).collect();
         String::from_str(env, &normalized)
@@ -2450,3 +2562,5 @@ mod test_advanced;
 mod test_admin_transfer;
 #[cfg(test)]
 mod test_create_products_json;
+#[cfg(test)]
+mod test_premium_vectors;
