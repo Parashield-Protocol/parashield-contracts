@@ -63,3 +63,16 @@ pub const MAX_ORACLE_VERIFY_BATCH: u32 = 4;
 /// requires an environment. Centralising the StrKey here keeps every contract
 /// in agreement and makes an encoding change easy to update protocol-wide.
 pub const ZERO_ADDRESS: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+/// Returns `true` when `bytes` is a syntactically well-formed 56-character Stellar strkey (`G...` or `C...`).
+pub fn is_well_formed_strkey(bytes: &[u8]) -> bool {
+    if bytes.len() != 56 {
+        return false;
+    }
+    if bytes[0] != b'G' && bytes[0] != b'C' {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| matches!(b, b'A'..=b'Z' | b'2'..=b'7'))
+}

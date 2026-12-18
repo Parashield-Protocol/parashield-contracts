@@ -232,35 +232,9 @@ impl PolicyEngine {
             panic_with_error!(&env, Error::AlreadyInitialized);
         }
 
-        let admin_str = admin.to_string();
-        if admin_str.len() != 56 {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-        let mut admin_buf = [0u8; 56];
-        admin_str.copy_into_slice(&mut admin_buf);
-        if admin_buf[0] != b'G' && admin_buf[0] != b'C' {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-
-        let usdc_str = usdc_token.to_string();
-        if usdc_str.len() != 56 {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-        let mut usdc_buf = [0u8; 56];
-        usdc_str.copy_into_slice(&mut usdc_buf);
-        if usdc_buf[0] != b'C' {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-
-        let oracle_str = oracle_address.to_string();
-        if oracle_str.len() != 56 {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-        let mut oracle_buf = [0u8; 56];
-        oracle_str.copy_into_slice(&mut oracle_buf);
-        if oracle_buf[0] != b'C' {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
+        Self::validate_stellar_address(&env, &admin, false);
+        Self::validate_stellar_address(&env, &usdc_token, true);
+        Self::validate_stellar_address(&env, &oracle_address, true);
         // Reject zero address as oracle (issue #730)
         Self::require_not_zero_address(&env, &oracle_address);
 
@@ -2747,6 +2721,21 @@ impl PolicyEngine {
     fn require_not_zero_address(env: &Env, address: &Address) {
         let zero = Address::from_string(&soroban_sdk::String::from_str(env, ZERO_ADDRESS));
         if *address == zero {
+            panic_with_error!(env, Error::InvalidAddress);
+        }
+    }
+
+    fn validate_stellar_address(env: &Env, address: &Address, require_contract: bool) {
+        let address_str = address.to_string();
+        if address_str.len() != 56 {
+            panic_with_error!(env, Error::InvalidAddress);
+        }
+        let mut buf = [0u8; 56];
+        address_str.copy_into_slice(&mut buf);
+        if !parashield_common::is_well_formed_strkey(&buf) {
+            panic_with_error!(env, Error::InvalidAddress);
+        }
+        if require_contract && buf[0] != b'C' {
             panic_with_error!(env, Error::InvalidAddress);
         }
     }
