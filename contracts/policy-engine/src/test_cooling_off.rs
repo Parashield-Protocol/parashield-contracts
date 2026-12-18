@@ -81,8 +81,9 @@ fn purchase_just_before_cooling_off_ends_is_rejected() {
     buy(&client, &buyer, pid, symbol_short!("kis2606"), &usdc);
 }
 
+/// Issue #1012: the exact 24-hour boundary is eligible for a new purchase.
 #[test]
-fn purchase_after_cooling_off_is_accepted() {
+fn purchase_at_exact_cooling_off_boundary_is_accepted() {
     let (env, usdc, client, pid, buyer) = setup();
     let first = buy(&client, &buyer, pid, symbol_short!("kis2606"), &usdc);
     advance(&env, PURCHASE_COOLING_OFF_SECONDS);

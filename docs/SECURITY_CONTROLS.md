@@ -74,6 +74,20 @@ When the authorized claims processor expires a policy, PolicyEngine emits the
 `policy_expired` event with a `PolicyExpired` payload containing `policy_id`
 (`u128`) and `timestamp` (`u64`, the current ledger timestamp).
 
+## Boundary and authorization notes
+
+- Policy purchases on the same `(buyer, oracle_key)` are blocked while the
+  24-hour cooling-off window is open; a purchase at exactly 24 hours is
+  eligible again (issue #1012).
+- Oracle submissions reject zero confidence, and aggregation applies the
+  configured minimum confidence threshold before a reading can satisfy a
+  trigger (issue #1011).
+- `claim_payout` is permissionless by design, while `claim_payout_to` checks
+  that the requested recipient is the recorded claimant (issue #1010).
+- Policy-engine admin transfers can be cancelled during the pending window via
+  `cancel_admin_transfer`, clearing pending state before another proposal is
+  accepted (issue #1009).
+
 ## Claims processor authorization matrix
 
 "Signature" means the named address must authorize the call
