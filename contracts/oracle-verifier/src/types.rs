@@ -655,6 +655,23 @@ pub struct StaleReputationPenaltyUpdated {
     pub reputation_lost: u32,
 }
 
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeartbeatIntervalUpdated {
+    pub interval: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MissedSlotPenaltyApplied {
+    pub oracle: Address,
+    pub data_type: Symbol,
+    pub last_active_ts: u64,
+    pub interval: u64,
+    pub slashed: i128,
+    pub reputation_lost: u32,
+}
+
 /// A stake withdrawal request subjected to a challenge period (#681).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

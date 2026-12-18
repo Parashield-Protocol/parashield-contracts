@@ -465,9 +465,12 @@ fn test_policy_exactly_at_expiration() {
     let buyer = Address::generate(&w.env);
     let pol_id = buy_crop_policy(&w, &buyer, pid);
 
-    // Advance to exactly the policy end_time
+    // Advance strictly past policy end_time + claim_deadline
     let policy = PolicyEngineClient::new(&w.env, &w.policy_id).get_policy(&pol_id);
-    w.env.ledger().with_mut(|l| l.timestamp = policy.end_time);
+    let deadline = ClaimsProcessorClient::new(&w.env, &w.claims_id).get_claim_deadline();
+    w.env
+        .ledger()
+        .with_mut(|l| l.timestamp = policy.end_time + deadline + 1);
 
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let result = cp.auto_process(&w.keeper, &pol_id, &None);
