@@ -1316,7 +1316,12 @@ impl PolicyEngine {
 
     /// Cancel an active policy and refund the premium to the policyholder.
     /// Only the policyholder may cancel, and only while the policy is Active.
-    /// `reason` is validated to be at most 256 bytes to prevent storage exhaustion.
+    ///
+    /// `reason` is validated to be non-empty and at most 256 bytes to bound
+    /// calldata/ledger footprint. By design, `reason` is **not** persisted in
+    /// contract storage (`Policy` or otherwise) and is not duplicated in the
+    /// `policy_cancelled` event; it remains available only in the transaction's
+    /// invocation arguments for off-chain auditability.
     pub fn cancel_policy(
         env: Env,
         policyholder: Address,
