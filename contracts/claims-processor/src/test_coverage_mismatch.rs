@@ -389,3 +389,40 @@ fn batch_with_one_mismatched_claim_settles_the_others() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending.get_unchecked(0), claim_bad);
 }
+
+#[test]
+fn batch_process_claims_returns_mismatch_for_only_the_bad_claim() {
+    let w = deploy();
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let (buyer_a, policy_a) = buy_policy(&w);
+    let (buyer_bad, policy_bad) = buy_policy(&w);
+    let (buyer_c, policy_c) = buy_policy(&w);
+    let claim_a = cp.submit_claim(&buyer_a, &policy_a);
+    let claim_bad = cp.submit_claim(&buyer_bad, &policy_bad);
+    let claim_c = cp.submit_claim(&buyer_c, &policy_c);
+    submit_rainfall(&w, DROUGHT_MM);
+    corrupt_claim_coverage(&w, claim_bad, COVERAGE * 2);
+
+    let bad_before = snapshot(&w, claim_bad, policy_bad, &buyer_bad);
+    let results = cp.batch_process_claims(
+        &w.keeper,
+        &soroban_sdk::vec![&w.env, claim_a, claim_bad, claim_c],
+        &None,
+    );
+
+    assert_eq!(results.len(), 3);
+    assert_eq!(results.get_unchecked(0), (claim_a, ClaimResult::Paid));
+    assert_eq!(
+        results.get_unchecked(1),
+        (claim_bad, ClaimResult::CoverageMismatch)
+    );
+    assert_eq!(results.get_unchecked(2), (claim_c, ClaimResult::Paid));
+    assert_eq!(cp.get_claim(&claim_bad), bad_before.claim);
+    assert_eq!(
+        PolicyEngineClient::new(&w.env, &w.policy_id)
+            .get_policy(&policy_bad)
+            .status,
+        PolicyStatus::Active
+    );
+    assert_eq!(balance(&w, &buyer_bad), bad_before.buyer_balance);
+}

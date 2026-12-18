@@ -2,7 +2,7 @@ use super::*;
 use soroban_sdk::{
     symbol_short,
     testutils::{storage::Persistent as _, Address as _, Ledger},
-    token::StellarAssetClient,
+    token::{Client as TokenClient, StellarAssetClient},
     Env,
 };
 use parashield_oracle_verifier::{OracleVerifier, OracleVerifierClient};
@@ -1052,9 +1052,16 @@ fn partially_paid_claim_cannot_be_escalated() {
     let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
     let claim_id = cp.submit_claim(&buyer, &pol_id);
     // Process with 50 % partial payout (5000 bps)
+    let buyer_before = TokenClient::new(&w.env, &w.usdc).balance(&buyer);
     let result = cp.process_claim(&w.keeper, &claim_id, &Some(5_000u32));
     assert_eq!(result, ClaimResult::PartiallyPaid);
-    assert_eq!(cp.get_claim(&claim_id).status, ClaimStatus::PartiallyPaid);
+    let claim = cp.get_claim(&claim_id);
+    assert_eq!(claim.status, ClaimStatus::PartiallyPaid);
+    assert_eq!(claim.paid_amount, Some(COVERAGE / 2));
+    assert_eq!(
+        TokenClient::new(&w.env, &w.usdc).balance(&buyer) - buyer_before,
+        COVERAGE / 2,
+    );
 
     // Advance time past the escalation threshold.
     let now = w.env.ledger().timestamp();

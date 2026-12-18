@@ -1,5 +1,23 @@
 # Contract security controls
 
+## Policy buyer role separation
+
+The configured admin, oracle, oracle guardian, and claims processor cannot buy
+policies. The admin controls product configuration, the oracle and guardian
+influence settlement data, and the claims processor evaluates claims; keeping
+these addresses out of the buyer role reduces self-dealing risk. Guardian and
+claims-processor checks apply once those roles are configured. Any future role
+that can influence product or claim settlement must also be excluded from
+policy purchases.
+
+## Policy cancellation refunds
+
+Cancellation within `COOLING_OFF_REFUND_SECONDS` (10 minutes after purchase)
+returns the full premium. Later cancellation refunds the unearned pro-rata
+premium. Refunds use the payment token configured on the policy's product.
+Only Active policies may be cancelled; a policy already marked Claimed cannot
+be cancelled.
+
 ## Policy oracle changes
 
 Oracle rotation is a three-step operation. The admin calls

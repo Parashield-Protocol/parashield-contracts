@@ -52,6 +52,8 @@ const MAX_COVERAGE_LIMIT: i128 = 1_000_000_000_000;
 /// reading in quick succession, e.g. right before a trigger looks likely
 /// (issue #671).
 const PURCHASE_COOLING_OFF_SECONDS: u64 = 24 * 60 * 60;
+/// Cancellation during this period from purchase receives a full premium refund.
+pub const COOLING_OFF_REFUND_SECONDS: u64 = 10 * 60;
 
 // ─── Storage keys ─────────────────────────────────────────────────────────────
 
@@ -179,10 +181,7 @@ pub enum Error {
     UnregisteredOracleDataType = 48,
     /// Generic rejected input — malformed, out of range, or wrong type.
     InvalidInput = 49,
-    InvalidThreshold = 50,
-    NotGuardian = 51,
-    NoPendingUpgrade = 52,
-    AlreadyApprovedAction = 53,
+    PrivilegedAddressCannotBuyPolicy = 50,
 }
 
 // SECURITY: 48-hour timelock on critical admin actions (create_product, update_product).
@@ -914,7 +913,7 @@ impl PolicyEngine {
                 item.coverage_amount,
                 item.duration_days,
                 item.oracle_key,
-                now,
+                item.start_time.unwrap_or(now),
                 &item.payment_token,
             ));
         }
@@ -938,16 +937,42 @@ impl PolicyEngine {
         
         // Validate oracle_key: must follow the documented 3..=9 alphanumeric format with at least one letter (issue #896).
         Self::validate_oracle_key(env, &oracle_key);
-        // The admin controls product configuration and policy settlement
-        // wiring, so allowing them to be a policyholder creates a direct
-        // self-dealing path.
+        // Addresses that control product configuration, oracle selection, or
+        // claim settlement must not also take the policyholder role.
         let admin: Address = env
             .storage()
             .instance()
             .get(&StorageKey::Admin)
             .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
-        if *buyer == admin {
+        if buyer == &admin {
             panic_with_error!(env, Error::AdminCannotBuyPolicy);
+        }
+        if let Some(oracle) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&StorageKey::OracleAddress)
+        {
+            if buyer == &oracle {
+                panic_with_error!(env, Error::PrivilegedAddressCannotBuyPolicy);
+            }
+        }
+        if let Some(guardian) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&StorageKey::OracleGuardian)
+        {
+            if buyer == &guardian {
+                panic_with_error!(env, Error::PrivilegedAddressCannotBuyPolicy);
+            }
+        }
+        if let Some(claims_processor) = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&StorageKey::ClaimsProcessor)
+        {
+            if buyer == &claims_processor {
+                panic_with_error!(env, Error::PrivilegedAddressCannotBuyPolicy);
+            }
         }
         // Issue #671: enforce a cooling-off period between purchases by the
         // same buyer on the same oracle key. Measured from the ledger time of
@@ -1133,7 +1158,9 @@ impl PolicyEngine {
         let now = env.ledger().timestamp();
         let elapsed = now.saturating_sub(policy.start_time);
         let total_duration = policy.end_time.saturating_sub(policy.start_time);
-        let refund = if total_duration == 0 {
+        let refund = if now.saturating_sub(policy.created_at) <= COOLING_OFF_REFUND_SECONDS {
+            policy.premium_paid
+        } else if total_duration == 0 {
             policy.premium_paid
         } else {
             let elapsed_capped = elapsed.min(total_duration);
@@ -1148,13 +1175,9 @@ impl PolicyEngine {
             policy.premium_paid.saturating_sub(earned_clamped)
         };
 
-        let usdc: Address = env
-            .storage()
-            .instance()
-            .get(&StorageKey::UsdcToken)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        let product = Self::load_product(&env, policy.product_id);
         if refund > 0 {
-            token::Client::new(&env, &usdc).transfer(
+            token::Client::new(&env, &product.expected_token).transfer(
                 &env.current_contract_address(),
                 &policyholder,
                 &refund,
@@ -1237,6 +1260,21 @@ impl PolicyEngine {
     /// Mark a policy as Claimed and pay coverage to the policyholder.
     /// Only callable by the registered Claims Processor.
     pub fn pay_claim(env: Env, caller: Address, policy_id: u128) {
+        Self::pay_claim_inner(&env, &caller, policy_id, None);
+    }
+
+    /// Mark a policy as Claimed and pay a bounded partial amount to its holder.
+    /// Only callable by the registered Claims Processor.
+    pub fn pay_claim_amount(env: Env, caller: Address, policy_id: u128, payout_amount: i128) {
+        Self::pay_claim_inner(&env, &caller, policy_id, Some(payout_amount));
+    }
+
+    fn pay_claim_inner(
+        env: &Env,
+        caller: &Address,
+        policy_id: u128,
+        requested_amount: Option<i128>,
+    ) {
         Self::require_claims_processor(&env, &caller);
         let mut policy: Policy = Self::load_policy(&env, policy_id);
         match policy.status {
@@ -1245,20 +1283,26 @@ impl PolicyEngine {
             PolicyStatus::Cancelled => panic_with_error!(&env, Error::PolicyNotActive),
             PolicyStatus::Active => {}
         }
+        let payout_amount = requested_amount.unwrap_or(policy.coverage_amount);
+        if payout_amount < 0 || payout_amount > policy.coverage_amount {
+            panic_with_error!(&env, Error::CoverageOutOfRange);
+        }
         let usdc: Address = env
             .storage()
             .instance()
             .get(&StorageKey::UsdcToken)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
         let token_client = token::Client::new(&env, &usdc);
-        match token_client.try_transfer(
-            &env.current_contract_address(),
-            &policy.policyholder,
-            &policy.coverage_amount,
-        ) {
-            Ok(Ok(())) => {}
-            _ => {
-                panic_with_error!(&env, Error::InsufficientPool);
+        if payout_amount > 0 {
+            match token_client.try_transfer(
+                &env.current_contract_address(),
+                &policy.policyholder,
+                &payout_amount,
+            ) {
+                Ok(Ok(())) => {}
+                _ => {
+                    panic_with_error!(&env, Error::InsufficientPool);
+                }
             }
         }
 
@@ -1271,7 +1315,7 @@ impl PolicyEngine {
 
         env.events().publish(
             (Symbol::new(&env, "claim_paid"), policy_id),
-            (policy.policyholder.clone(), policy.coverage_amount),
+            (policy.policyholder.clone(), payout_amount),
         );
     }
 

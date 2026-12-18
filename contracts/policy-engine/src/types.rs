@@ -76,6 +76,8 @@ pub struct BatchBuyItem {
     pub duration_days: u32,
     pub oracle_key: Symbol,
     pub payment_token: Address,
+    /// Optional scheduled start; None uses the current ledger timestamp.
+    pub start_time: Option<u64>,
 }
 
 /// Input struct for creating a new insurance product (avoids >10 param limit).

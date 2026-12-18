@@ -8,7 +8,7 @@ use soroban_sdk::{testutils::{Address as _, Ledger as _}, token, vec, Address, E
 
 use crate::{
     BatchBuyItem, CreateProductParams, PolicyEngine, PolicyEngineClient, ProductStatus,
-    TriggerComparison, TriggerType,
+    TriggerComparison, TriggerType, COOLING_OFF_REFUND_SECONDS,
 };
 use soroban_sdk::symbol_short;
 
@@ -315,13 +315,15 @@ fn batch_buy_policy_creates_all_policies_and_pulls_premium() {
             duration_days: 30,
             oracle_key: symbol_short!("kis2606"),
             payment_token: usdc.clone(),
+            start_time: None,
         },
         BatchBuyItem {
             product_id: prod_id,
             coverage_amount: 300_0000000i128,
             duration_days: 45,
-            oracle_key: symbol_short!("kis2606"),
+            oracle_key: symbol_short!("kis2607"),
             payment_token: usdc.clone(),
+            start_time: None,
         },
     ];
 
@@ -332,6 +334,74 @@ fn batch_buy_policy_creates_all_policies_and_pulls_premium() {
     assert_eq!(listed.len(), 2);
     assert_eq!(pe.get_policy(&ids.get_unchecked(0)).coverage_amount, 200_0000000i128);
     assert_eq!(pe.get_policy(&ids.get_unchecked(1)).coverage_amount, 300_0000000i128);
+}
+
+#[test]
+fn batch_buy_policy_honors_each_optional_start_time() {
+    let (env, pe, admin, _oracle, user, usdc) = setup();
+    let prod_id = pe.create_product(&admin, &basic_params(&env, &usdc));
+    let now = env.ledger().timestamp();
+    let scheduled_start = now + 3_600;
+    let items = vec![
+        &env,
+        BatchBuyItem {
+            product_id: prod_id,
+            coverage_amount: 200_0000000i128,
+            duration_days: 30,
+            oracle_key: symbol_short!("kis2606"),
+            payment_token: usdc.clone(),
+            start_time: Some(scheduled_start),
+        },
+        BatchBuyItem {
+            product_id: prod_id,
+            coverage_amount: 300_0000000i128,
+            duration_days: 30,
+            oracle_key: symbol_short!("kis2607"),
+            payment_token: usdc,
+            start_time: None,
+        },
+    ];
+
+    let ids = pe.batch_buy_policy(&user, &items);
+    assert_eq!(pe.get_policy(&ids.get_unchecked(0)).start_time, scheduled_start);
+    assert_eq!(pe.get_policy(&ids.get_unchecked(1)).start_time, now);
+}
+
+#[test]
+fn cancellation_refunds_product_token_during_cooling_off_window() {
+    let (env, pe, admin, _oracle, user, usdc) = setup();
+    let alternate_token = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    token::StellarAssetClient::new(&env, &alternate_token)
+        .mint(&user, &10_000_0000000i128);
+    let mut params = basic_params(&env, &usdc);
+    params.expected_token = alternate_token.clone();
+    let product_id = pe.create_product(&admin, &params);
+    let alternate_before = token::Client::new(&env, &alternate_token).balance(&user);
+    let usdc_before = token::Client::new(&env, &usdc).balance(&user);
+
+    let policy_id = pe.buy_policy(
+        &user,
+        &product_id,
+        &1_000_0000000i128,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &alternate_token,
+    );
+    let premium = pe.get_policy(&policy_id).premium_paid;
+    env.ledger().with_mut(|ledger| {
+        ledger.timestamp += COOLING_OFF_REFUND_SECONDS - 1;
+    });
+
+    let refund = pe.cancel_policy(&user, &policy_id, &soroban_sdk::Bytes::new(&env));
+
+    assert_eq!(refund, premium);
+    assert_eq!(
+        token::Client::new(&env, &alternate_token).balance(&user),
+        alternate_before
+    );
+    assert_eq!(token::Client::new(&env, &usdc).balance(&user), usdc_before);
 }
 
 #[test]
@@ -355,6 +425,7 @@ fn batch_buy_policy_rejects_oversized_batch() {
             duration_days: 1,
             oracle_key: symbol_short!("kis2606"),
             payment_token: usdc.clone(),
+            start_time: None,
         });
     }
     pe.batch_buy_policy(&user, &items);
@@ -374,13 +445,15 @@ fn batch_buy_policy_is_atomic_on_bad_item() {
             duration_days: 30,
             oracle_key: symbol_short!("kis2606"),
             payment_token: usdc.clone(),
+            start_time: None,
         },
         BatchBuyItem {
             product_id: 9_999u128,
             coverage_amount: 200_0000000i128,
             duration_days: 30,
-            oracle_key: symbol_short!("kis2606"),
+            oracle_key: symbol_short!("kis2607"),
             payment_token: usdc.clone(),
+            start_time: None,
         },
     ];
     pe.batch_buy_policy(&user, &items);

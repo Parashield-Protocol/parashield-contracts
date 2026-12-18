@@ -58,7 +58,7 @@ No adjuster. No form. No delay.
 ```
 1. Admin creates InsuranceProduct (oracle key, threshold, comparison)
 2. User calls buy_policy(product_id, coverage_amount, duration_days, oracle_key)
-   - Premium = coverage * premium_rate_bps / 10_000
+   - Premium is annualized over 365 days and rounded up to the next stroop
    - USDC premium transferred from user to Policy Engine
    - Policy record created with status = Active
 3. Oracle(s) submit data via oracle-verifier.submit_data() periodically
@@ -67,6 +67,14 @@ No adjuster. No form. No delay.
    - If trigger met:  Policy Engine.pay_claim() → USDC → policyholder
    - If trigger not met AND policy expired: Policy Engine.expire_policy()
 ```
+
+## Purchase Cooling-Off
+
+The Policy Engine enforces a 24-hour cooling-off period per `(buyer, oracle_key)`.
+The product ID is not part of this key, so a buyer cannot purchase two products
+that share an oracle key during the same window. Purchases using different oracle
+keys have independent windows; there is no global or per-buyer concurrent-policy
+cap.
 
 
 ## Cross-Contract Interactions
