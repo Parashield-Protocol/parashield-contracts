@@ -58,7 +58,8 @@ No adjuster. No form. No delay.
 ```
 1. Admin creates InsuranceProduct (oracle key, threshold, comparison)
 2. User calls buy_policy(product_id, coverage_amount, duration_days, oracle_key)
-   - Premium is annualized over 365 days and rounded up to the next stroop
+   - Premium = ceil(coverage_amount × premium_rate_bps × duration_days / (365 × 10_000))
+     (annual rate, 365-day base, rounded up to the next stroop; see docs/economics.md)
    - USDC premium transferred from user to Policy Engine
    - Policy record created with status = Active
 3. Oracle(s) submit data via oracle-verifier.submit_data() periodically

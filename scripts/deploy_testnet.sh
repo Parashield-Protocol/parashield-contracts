@@ -13,7 +13,8 @@ SOURCE="${SOURCE:-deployer}"
 WASM_DIR="$ROOT/contracts/target/wasm32v1-none/release"
 STATE_FILE="$ROOT/scripts/.deploy-state"
 
-log()  { echo "[deploy] $*"; }
+# Logs go to stderr: deploy_contract's stdout is captured as the contract ID.
+log()  { echo "[deploy] $*" >&2; }
 die()  { echo "[deploy] ERROR: $*" >&2; exit 1; }
 
 state_get() { grep "^$1=" "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true; }
@@ -47,8 +48,7 @@ deploy_contract() {
     addr=$(stellar contract deploy \
         --wasm "$wasm" \
         --source "$SOURCE" \
-        --network "$NETWORK" \
-        2>/dev/null)
+        --network "$NETWORK") || die "Deploying $name failed"
     state_set "$name" "$addr"
     log "$name → $addr"
     echo "$addr"

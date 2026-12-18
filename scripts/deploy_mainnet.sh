@@ -9,8 +9,43 @@
 #   - DEPLOYER_SECRET set to a key NAME (not the secret key itself)
 #     Generate one with: stellar keys generate deployer --network mainnet
 #   - All contracts passing `make test` and `make lint`
+#
+# Usage:
+#   ./scripts/deploy_mainnet.sh --dry-run   # test, build, print the plan, stop
+#   ./scripts/deploy_mainnet.sh             # same, then confirm and deploy
+#
+# Contract IDs are derived from the deployer address and a fixed salt, so the
+# plan shows the exact ID of every contract before anything is uploaded.
+# To deploy a second, independent set from the same deployer, set
+# DEPLOY_SALT_LABEL to a new value.
 
 set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: deploy_mainnet.sh [--dry-run] [--help]
+
+  --dry-run   Run tests, build, and print the deployment plan (WASM hashes and
+              contract IDs). Submits no transaction and writes no state.
+  --help      Show this message.
+
+Environment:
+  DEPLOYER_SECRET     Key NAME of the deployer (required)
+  GOV_TOKEN_ADDRESS   Governance token; DAO initialization is skipped if unset
+  DAO_ADMIN_ADDRESS   DAO admin (default: the deployer)
+  DEPLOY_SALT_LABEL   Changes the derived contract IDs (default: v1)
+USAGE
+}
+
+DRY_RUN=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY_RUN=true ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
 
 NETWORK="mainnet"
 RPC="https://soroban-mainnet.stellar.org"
@@ -19,33 +54,32 @@ SOURCE="${DEPLOYER_SECRET:-}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WASM_DIR="$ROOT/contracts/target/wasm32v1-none/release"
 STATE_FILE="$ROOT/scripts/.deploy-mainnet-state"
+SALT_LABEL="${DEPLOY_SALT_LABEL:-v1}"
+CONTRACTS=(
+  parashield-oracle-verifier
+  parashield-policy-engine
+  parashield-claims-processor
+  parashield-risk-pool
+  parashield-governance-dao
+)
 
-log()  { echo "[mainnet-deploy] $*"; }
+# Logs go to stderr: deploy_contract's stdout is captured as the contract ID.
+log()  { echo "[mainnet-deploy] $*" >&2; }
 die()  { echo "[mainnet-deploy] FATAL: $*" >&2; exit 1; }
 
-# ── Safety gate ───────────────────────────────────────────────────────────────
+# ── Preflight ─────────────────────────────────────────────────────────────────
 
 if [[ -z "$SOURCE" ]]; then
   die "DEPLOYER_SECRET is not set. Set it to a key NAME (e.g., 'deployer'), not the secret key itself."
 fi
-
-echo ""
-echo "╔══════════════════════════════════════════════════════════════╗"
-echo "║      PARASHIELD MAINNET DEPLOYMENT — THIS IS IRREVERSIBLE    ║"
-echo "╚══════════════════════════════════════════════════════════════╝"
-echo ""
-echo "Network:  $NETWORK"
-echo "RPC:      $RPC"
-echo ""
-read -p "Have you tested all contracts on Testnet? (yes/no): " CONFIRM
-[[ "$CONFIRM" == "yes" ]] || die "Aborted."
-
-read -p "Type 'DEPLOY MAINNET' to proceed: " FINAL
-[[ "$FINAL" == "DEPLOY MAINNET" ]] || die "Aborted."
+for tool in stellar cargo sha256sum; do
+  command -v "$tool" >/dev/null 2>&1 || die "$tool not found in PATH."
+done
+DEPLOYER_ADDR=$(stellar keys address "$SOURCE") || die "Could not resolve the deployer key."
 
 # ── Build ─────────────────────────────────────────────────────────────────────
 
-log "Running tests before deploy..."
+log "Running tests..."
 cd "$ROOT/contracts"
 if ! cargo test --quiet 2>&1 | tail -5; then
   die "Tests failed"
@@ -56,8 +90,6 @@ log "Building optimized WASM..."
 cargo build --target wasm32v1-none --release --quiet
 log "Build complete."
 
-touch "$STATE_FILE"
-
 state_get() { grep "^$1=" "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true; }
 state_set() {
   grep -v "^$1=" "$STATE_FILE" 2>/dev/null > "$STATE_FILE.tmp" || true
@@ -65,28 +97,94 @@ state_set() {
   mv "$STATE_FILE.tmp" "$STATE_FILE"
 }
 
+wasm_path() { echo "$WASM_DIR/${1//-/_}.wasm"; }
+sha256_of() { sha256sum | cut -d' ' -f1; }
+salt_for()  { printf '%s' "parashield:$SALT_LABEL:$1" | sha256_of; }
+
+# ID the contract will have once deployed. Computed locally, nothing is sent.
+predict_id() {
+  stellar contract id wasm \
+    --salt "$(salt_for "$1")" \
+    --source-account "$DEPLOYER_ADDR" \
+    --rpc-url "$RPC" \
+    --network-passphrase "$PASSPHRASE"
+}
+
 deploy_contract() {
   local name="$1"
-  local wasm="$WASM_DIR/${name//-/_}.wasm"
+  local wasm; wasm=$(wasm_path "$name")
   local existing; existing=$(state_get "$name")
   if [[ -n "$existing" ]]; then
     log "$name already deployed at $existing — skipping."
     echo "$existing"; return
   fi
-  [[ -f "$wasm" ]] || die "WASM not found: $wasm"
+  local expected addr
+  # Explicit checks: `set -e` does not apply inside $(deploy_contract ...).
+  expected=$(predict_id "$name") || die "Could not derive the contract ID for $name"
   log "Deploying $name to Mainnet..."
-  local addr
   addr=$(stellar contract deploy \
     --wasm "$wasm" \
+    --salt "$(salt_for "$name")" \
     --source "$SOURCE" \
     --network "$NETWORK" \
     --rpc-url "$RPC" \
-    --network-passphrase "$PASSPHRASE" \
-    2>/dev/null)
+    --network-passphrase "$PASSPHRASE") || die "Deploying $name failed"
   state_set "$name" "$addr"
+  [[ "$addr" == "$expected" ]] || die "$name deployed at $addr, but the plan said $expected. Stopping."
   log "$name → $addr"
   echo "$addr"
 }
+
+# ── Plan ──────────────────────────────────────────────────────────────────────
+
+echo ""
+echo "╔══════════════════════════════════════════════════════════════╗"
+echo "║      PARASHIELD MAINNET DEPLOYMENT — THIS IS IRREVERSIBLE    ║"
+echo "╚══════════════════════════════════════════════════════════════╝"
+echo ""
+echo "Network:   $NETWORK"
+echo "RPC:       $RPC"
+echo "Deployer:  $DEPLOYER_ADDR"
+echo "Commit:    $(git -C "$ROOT" describe --always --dirty 2>/dev/null || echo unknown)"
+echo ""
+for name in "${CONTRACTS[@]}"; do
+  wasm=$(wasm_path "$name")
+  [[ -f "$wasm" ]] || die "WASM not found: $wasm"
+  existing=$(state_get "$name")
+  if [[ -n "$existing" ]]; then
+    id="$existing"; action="skip (already deployed)"
+  else
+    id=$(predict_id "$name"); action="deploy"
+  fi
+  hash=$(sha256_of < "$wasm")
+  echo "$name"
+  echo "  action:      $action"
+  echo "  contract ID: $id"
+  echo "  WASM sha256: $hash"
+done
+echo ""
+if [[ -n "${GOV_TOKEN_ADDRESS:-}" ]]; then
+  echo "DAO init:  yes (gov token $GOV_TOKEN_ADDRESS, admin ${DAO_ADMIN_ADDRESS:-$DEPLOYER_ADDR})"
+else
+  echo "DAO init:  skipped (GOV_TOKEN_ADDRESS not set)"
+fi
+echo ""
+
+if [[ "$DRY_RUN" == true ]]; then
+  log "Dry run complete. Nothing was submitted."
+  exit 0
+fi
+
+# ── Confirm ───────────────────────────────────────────────────────────────────
+
+CONFIRM="" FINAL=""
+read -r -p "Have you tested all contracts on Testnet? (yes/no): " CONFIRM || true
+[[ "$CONFIRM" == "yes" ]] || die "Aborted."
+
+read -r -p "Type 'DEPLOY MAINNET' to deploy the contracts above: " FINAL || true
+[[ "$FINAL" == "DEPLOY MAINNET" ]] || die "Aborted."
+
+touch "$STATE_FILE"
 
 # ── Deploy ────────────────────────────────────────────────────────────────────
 
@@ -126,7 +224,7 @@ else
   # - discussion_period: 86400 seconds = 1 day
   # - vote_weight_cap: 0 = no cap (adjust to prevent whale dominance)
   
-  ADMIN_ADDR="${DAO_ADMIN_ADDRESS:-$SOURCE}"
+  ADMIN_ADDR="${DAO_ADMIN_ADDRESS:-$DEPLOYER_ADDR}"
   
   stellar contract invoke \
     --id "$DAO_ID" \
@@ -137,7 +235,7 @@ else
     -- initialize \
       --admin "$ADMIN_ADDR" \
       --config "{\"gov_token\": \"$GOV_TOKEN_ADDRESS\", \"proposal_threshold\": \"1000000000\", \"total_supply\": \"100000000000000\", \"quorum_bps\": 1000, \"majority_bps\": 5100, \"voting_period\": 604800, \"proposal_timelock\": 172800, \"discussion_period\": 86400, \"vote_weight_cap\": 0}" \
-    2>&1 | tail -5
+    2>&1 | tail -5 >&2
   
   log "Governance DAO initialized."
 fi

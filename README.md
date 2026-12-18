@@ -21,9 +21,9 @@ claims-processor ← (policy-engine + oracle-verifier addresses passed at init)
 ## How a policy works
 
 ```
-1.  Admin creates product — e.g. "Kisumu rainfall < 50mm, 5% premium, max 1000 USDC"
+1.  Admin creates product — e.g. "Kisumu rainfall < 50mm, 5% annual premium, max 1000 USDC"
 2.  Buyer calls buy_policy(product_id, coverage=100 USDC, duration=30 days, key="kis2606")
-      → 5 USDC premium pulled from buyer into policy-engine contract
+      → 0.410959 USDC premium (5% × 30/365) pulled from buyer into policy-engine contract
 3.  Oracle backend runs hourly:
       oracle-verifier.submit_data("weather", "kis2606", 32_000_000, 95, ts)
       (32mm observed — 7-decimal fixed point: 32_000_000 = 32.0000000)
@@ -91,7 +91,7 @@ The policy-engine contract holds USDC directly and executes `token.transfer` to 
 | `get_product(id) → InsuranceProduct` | public | read product definition |
 | `get_user_policies(user) → Vec<u128>` | public | policy IDs for a wallet |
 
-Premium: `coverage_amount × premium_rate_bps / 10_000`
+Premium: `ceil(coverage_amount × premium_rate_bps × duration_days / (365 × 10_000))`. The rate is annual; see [docs/economics.md](docs/economics.md#premium-rate).
 
 ### claims-processor
 

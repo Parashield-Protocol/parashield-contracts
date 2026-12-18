@@ -55,13 +55,13 @@ The PolicyEngine's 365-day annualized formula is the authoritative protocol stan
 
 ### Worked Example
 
-- **Coverage**: 1,000 USDC (`1_000_000_000` stroops / 7 decimals)
+- **Coverage**: 100 USDC (`1_000_000_000` stroops, 7 decimals)
 - **Rate**: 5.0% (`500` bps)
 - **Duration**: 30 days
 - **Numerator**: $1{,}000{,}000{,}000 \times 500 \times 30 = 15{,}000{,}000{,}000{,}000$
 - **Divisor**: $365 \times 10{,}000 = 3{,}650{,}000$
-- **Contract Premium**: $\lceil 15{,}000{,}000{,}000{,}000 / 3{,}650{,}000 \rceil = 4{,}109{,}590$ stroops ($\approx 4.109590$ USDC)
-- **Legacy Backend (Incorrect)**: $\lceil 15{,}000{,}000{,}000{,}000 / 300{,}000 \rceil = 50{,}000{,}000$ stroops ($50.0$ USDC, ~12.17x higher)
+- **Contract Premium**: $\lceil 15{,}000{,}000{,}000{,}000 / 3{,}650{,}000 \rceil = 4{,}109{,}590$ stroops ($= 0.4109590$ USDC)
+- **Legacy Backend (Incorrect)**: $\lceil 15{,}000{,}000{,}000{,}000 / 300{,}000 \rceil = 50{,}000{,}000$ stroops ($5.0$ USDC, ~12.17x higher)
 
 ## Claim Settlement
 
@@ -118,6 +118,9 @@ backward compatibility. A target invocation that fails atomically produces no
 refund. Passed proposals that expire without execution retain the deposit.
 
 ## Risk Categories
+
+Premium rates are annual. A policy shorter than 365 days pays the pro-rata share
+given by the [premium formula](#premium-rate).
 
 | Category | Premium Rate | Target APY | Max Coverage |
 |----------|-------------|------------|--------------|
