@@ -82,12 +82,12 @@ const DEFAULT_OUTLIER_THRESHOLD_MULTIPLIER_BPS: u32 = 50_000;
 /// Maximum absolute value for oracle data submissions (global fallback ceiling).
 /// Lowered from 10^27 (issue #839) to 10^21 (1_000_000_000_000_000_000_000), which
 /// matches the largest legitimate value across all supported data types at their scale:
-/// - weather:   10,000 mm rainfall / 1000°C = 10^10 (DEFAULT_WEATHER_MAX)
-/// - flight:    48h delay in seconds = 1.728 * 10^11 (DEFAULT_FLIGHT_MAX)
-/// - disaster:  binary/magnitude = 10^8 (DEFAULT_DISASTER_MAX)
-/// - health:    health metrics = 10^9 (DEFAULT_HEALTH_MAX)
-/// - onchain:   on-chain balances / TVL = 10^21 (DEFAULT_ONCHAIN_MAX)
-/// - defi:      DeFi protocol values / TVL = 10^21 (DEFAULT_DEFI_MAX, also matches
+/// - weather:   10,000 mm rainfall / 1000°C = 10^10 (DEFAULT_ORACLE_MAX_WEATHER)
+/// - flight:    48h delay in seconds = 1.728 * 10^11 (DEFAULT_ORACLE_MAX_FLIGHT)
+/// - disaster:  binary/magnitude = 10^8 (DEFAULT_ORACLE_MAX_DISASTER)
+/// - health:    health metrics = 10^9 (DEFAULT_ORACLE_MAX_HEALTH)
+/// - onchain:   on-chain balances / TVL = 10^21 (DEFAULT_ORACLE_MAX_ONCHAIN)
+/// - defi:      DeFi protocol values / TVL = 10^21 (DEFAULT_ORACLE_MAX_DEFI, also matches
 ///   policy-engine's MAX_TRIGGER_THRESHOLD of 10^21)
 ///
 /// Overflow headroom: with MAX_WEIGHT = 100_000 and MAX_DATA_POINTS = 100, the worst-case
@@ -118,15 +118,9 @@ pub const DEFAULT_CHALLENGE_PERIOD: u64 = 7 * 24 * 60 * 60;
 /// can consume by flooding submissions.
 const DEFAULT_MIN_SUBMIT_INTERVAL: u64 = 30;
 
-/// Default per-data-type range limits for common oracle data types.
-/// These prevent data type-specific overflow issues in downstream calculations.
-/// Admin can override these via set_data_type_range.
-const DEFAULT_WEATHER_MAX: i128 = 10_000_000_000i128; // 10,000 mm rainfall or 1000°C in 7-decimal
-const DEFAULT_FLIGHT_MAX: i128 = 172_800_000_000i128; // 48 hours delay in seconds (7-decimal)
-const DEFAULT_ONCHAIN_MAX: i128 = 1_000_000_000_000_000_000_000i128; // 10^21 for DeFi values
-const DEFAULT_DEFI_MAX: i128 = 1_000_000_000_000_000_000_000i128; // 10^21 for DeFi values
-const DEFAULT_DISASTER_MAX: i128 = 100_000_000i128; // Binary or magnitude values (7-decimal)
-const DEFAULT_HEALTH_MAX: i128 = 1_000_000_000i128; // Health metrics (7-decimal)
+// Default per-data-type range limits live in parashield-common so this
+// contract and policy-engine share one registry (#1039). Admin can override
+// them via set_data_type_range.
 
 // ─── Storage keys ─────────────────────────────────────────────────────────────
 
@@ -4029,19 +4023,13 @@ impl OracleVerifier {
             return max;
         }
 
-        // Use defaults based on data type name
+        // Use the shared data type registry defaults, falling back to the
+        // global ceiling for unregistered data types (#1039).
         let sym_val = data_type.to_symbol_val();
         if let Ok(sym_str) = SymbolStr::try_from_val(env, &sym_val) {
             let s_str: &str = sym_str.as_ref();
-            match s_str {
-                "weather" => DEFAULT_WEATHER_MAX,
-                "flight" => DEFAULT_FLIGHT_MAX,
-                "onchain" => DEFAULT_ONCHAIN_MAX,
-                "defi" => DEFAULT_DEFI_MAX,
-                "disaster" => DEFAULT_DISASTER_MAX,
-                "health" => DEFAULT_HEALTH_MAX,
-                _ => MAX_DATA_VALUE,
-            }
+            parashield_common::default_max_for_oracle_data_type(s_str)
+                .unwrap_or(MAX_DATA_VALUE)
         } else {
             MAX_DATA_VALUE
         }
