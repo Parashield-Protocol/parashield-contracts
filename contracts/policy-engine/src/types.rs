@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, BytesN, Symbol, Vec};
+use soroban_sdk::{contracttype, Address, String, Symbol, Vec};
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -41,12 +41,15 @@ pub enum PolicyStatus {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InsuranceProduct {
     pub id: u128,
-    /// e.g. "Crop Insurance – Kisumu Rainfall"
-    pub name: Symbol,
+    /// e.g. "Crop Insurance – Kisumu Rainfall" — stored as String to support
+    /// names longer than Symbol's ~32-character alphanumeric limit (#804).
+    pub name: String,
     /// "crop" | "flight" | "disaster" | "health" | "defi"
     pub category: Symbol,
     /// Specific oracle measurement key, e.g. symbol_short!("kis2606")
     pub oracle_key: Symbol,
+    /// Token address expected for premium payments
+    pub expected_token: Address,
     pub trigger_type: TriggerType,
     /// Oracle data category: "weather" | "flight" | "onchain"
     pub oracle_data_type: Symbol,
@@ -63,8 +66,7 @@ pub struct InsuranceProduct {
     pub created_at: u64,
 }
 
-/// One line item for `batch_buy_policy` — the same four arguments `buy_policy`
-/// takes, bundled so several policies can be purchased in a single call.
+/// Single item in a batch policy purchase.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BatchBuyItem {
@@ -72,15 +74,23 @@ pub struct BatchBuyItem {
     pub coverage_amount: i128,
     pub duration_days: u32,
     pub oracle_key: Symbol,
+    pub payment_token: Address,
+    /// Optional scheduled start; None uses the current ledger timestamp.
+    pub start_time: Option<u64>,
 }
 
 /// Input struct for creating a new insurance product (avoids >10 param limit).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateProductParams {
-    pub name: Symbol,
+    /// Product name — stored as `String` to support names longer than Symbol's
+    /// ~32-character limit, e.g. "Crop Insurance – Kisumu Rainfall" (#804).
+    /// Uniqueness uses lowercase NFKC normalization; the original spelling is
+    /// retained for display.
+    pub name: String,
     pub category: Symbol,
     pub oracle_key: Symbol,
+    pub expected_token: Address,
     pub trigger_type: TriggerType,
     pub oracle_data_type: Symbol,
     pub trigger_threshold: i128,
@@ -103,6 +113,7 @@ pub struct Policy {
     /// Specific oracle measurement key, e.g. symbol_short!("kis2606")
     pub oracle_key: Symbol,
     pub oracle_data_type: Symbol,
+    /// Oracle trigger terms are snapshotted from the product at purchase time.
     pub trigger_threshold: i128,
     pub trigger_comparison: TriggerComparison,
     pub start_time: u64,
@@ -138,11 +149,21 @@ pub struct ClaimsProcessorUpdated {
     pub claims_processor: Address,
 }
 
+/// A two-party, time-delayed oracle rotation. The admin proposes and executes;
+/// the independent guardian approves during the review period.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingOracleChange {
+    pub new_oracle: Address,
+    pub execute_after: u64,
+    pub guardian_approved: bool,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProductCreated {
     pub product_id: u128,
-    pub name: Symbol,
+    pub name: String,
     pub category: Symbol,
     pub premium_rate_bps: u32,
 }
@@ -155,8 +176,20 @@ pub struct ProductPaused {
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProductUnpaused {
+    pub product_id: u128,
+}
+
+/// Emitted when a product is permanently retired. Carries everything the
+/// retirement releases — the name and the `(category, oracle_key)` slot — so
+/// indexers need not look the product up (#990).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProductDeprecated {
     pub product_id: u128,
+    pub name: String,
+    pub category: Symbol,
+    pub oracle_key: Symbol,
 }
 
 #[contracttype]
@@ -197,24 +230,71 @@ pub struct PolicyClaimed {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PolicyExpired {
     pub policy_id: u128,
+    pub timestamp: u64,
 }
 
-/// Emitted when a still-Active policy enters its expiry warning window.
-///
-/// Coverage lapsing is not a state change the chain announces on its own —
-/// `end_time` simply passes. Without this, the only on-chain signal is
-/// `PolicyExpired`, which fires *after* cover has already gone. An indexer
-/// watching for this topic can notify the holder while renewing still helps.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PolicyExpiringSoon {
-    pub policy_id: u128,
-    pub policyholder: Address,
-    pub product_id: u128,
-    pub coverage_amount: i128,
-    pub end_time: u64,
-    /// Seconds remaining until `end_time` at the moment of emission.
-    pub seconds_remaining: u64,
+pub struct AdminUpdated {
+    pub new_admin: Address,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminActionProposed {
+    pub action: Symbol,
+    pub executable_after: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminActionExecuted {
+    pub action: Symbol,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminActionCancelled {
+    pub action: Symbol,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContractUpgraded {
+    pub old_version: u32,
+    pub new_version: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GuardiansUpdated {
+    pub guardians: Vec<Address>,
+    pub threshold: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UpgradeApproved {
+    pub new_wasm_hash: soroban_sdk::BytesN<32>,
+    pub approver: Address,
+    pub approvals: u32,
+    pub threshold: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingUpgrade {
+    pub new_wasm_hash: soroban_sdk::BytesN<32>,
+    pub new_version: u32,
+    pub approvals: Vec<Address>,
+}
+
+/// A pending admin-change proposal awaiting guardian approvals.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingAdminChange {
+    pub new_admin: Address,
+    pub approvals: Vec<Address>,
 }
 
 #[contracttype]
@@ -253,47 +333,24 @@ pub struct PolicyExpiryInfo {
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AdminUpdated {
-    pub new_admin: Address,
+pub struct PolicyExpiringSoon {
+    pub policy_id: u128,
+    pub policyholder: Address,
+    pub product_id: u128,
+    pub coverage_amount: i128,
+    pub end_time: u64,
+    /// Seconds remaining until `end_time` at the moment of emission.
+    pub seconds_remaining: u64,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ContractUpgraded {
-    pub old_version: u32,
-    pub new_version: u32,
+pub struct CategoryRegistered {
+    pub category: Symbol,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GuardiansUpdated {
-    pub guardians: Vec<Address>,
-    pub threshold: u32,
+pub struct CategoryUnregistered {
+    pub category: Symbol,
 }
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UpgradeApproved {
-    pub new_wasm_hash: BytesN<32>,
-    pub approver: Address,
-    pub approvals: u32,
-    pub threshold: u32,
-}
-
-/// A pending contract-upgrade action awaiting guardian approvals.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PendingUpgrade {
-    pub new_wasm_hash: BytesN<32>,
-    pub new_version: u32,
-    pub approvals: Vec<Address>,
-}
-
-/// A pending admin-transfer proposal awaiting guardian approvals.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PendingAdminChange {
-    pub new_admin: Address,
-    pub approvals: Vec<Address>,
-}
-

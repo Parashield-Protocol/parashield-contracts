@@ -10,7 +10,7 @@
 #     ./scripts/register_oracle.sh
 #
 # DATA_TYPE options: weather | flight | onchain | disaster
-# WEIGHT range:      1–100 (higher = more influence in median calculation)
+# WEIGHT range:      1–100,000 (higher = more influence in median calculation)
 
 set -euo pipefail
 
@@ -32,7 +32,7 @@ log "Registering oracle..."
 log "  Contract: $ORACLE_VERIFIER_ID"
 log "  Oracle:   $ORACLE_ADDRESS"
 log "  Type:     $DATA_TYPE"
-log "  Weight:   $WEIGHT / 100"
+log "  Weight:   $WEIGHT / 100000"
 log "  Network:  $NETWORK"
 
 stellar contract invoke \
@@ -52,5 +52,5 @@ log "  stellar contract invoke --id $ORACLE_VERIFIER_ID --network $NETWORK -- ge
 log ""
 log "Test submission (from the oracle key):"
 log "  stellar contract invoke --id $ORACLE_VERIFIER_ID --source <oracle-key> --network $NETWORK -- submit_data \\"
-log "    --oracle $ORACLE_ADDRESS --data_type $DATA_TYPE --key 'rainfall:kisumu:2026-06' \\"
+log "    --oracle $ORACLE_ADDRESS --data_type $DATA_TYPE --key 'kis2606' \\"
 log "    --value 450000000 --confidence 92 --timestamp \$(date +%s)"

@@ -1,0 +1,4 @@
+# Applies to every shellcheck run in this repo, including the CI job.
+# SC2248: require quotes around variables even when the value looks safe, so
+# addresses, keys and IDs can never be word-split (issue #985).
+enable=quote-safe-variables

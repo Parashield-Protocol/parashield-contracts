@@ -22,9 +22,9 @@ build-debug:
 	cd contracts && cargo build -p parashield-risk-pool --target wasm32v1-none --profile release-with-logs
 	cd contracts && cargo build -p parashield-governance-dao --target wasm32v1-none --profile release-with-logs
 
-## Run all contract tests
+## Run all contract tests including integration tests in tests/ subdirectories
 test:
-	cd contracts && cargo test --quiet 2>&1 | tail -20
+	cd contracts && cargo test --workspace --quiet 2>&1 | tail -20
 
 ## Run tests with full output
 test-verbose:
@@ -48,7 +48,7 @@ test-dao:
 
 ## Run Clippy linter
 lint:
-	cd contracts && cargo clippy --all-targets -- -D warnings -A clippy::duplicated_attributes
+	cd contracts && cargo clippy --workspace --all-targets -- -D warnings
 
 ## Format Rust source
 fmt:
@@ -93,3 +93,27 @@ check-balances:
 wasm-sizes: build
 	@echo "Contract WASM sizes:"
 	@ls -lh $(WASM_DIR)/*.wasm 2>/dev/null || echo "No WASMs built yet. Run 'make build' first."
+
+# Soroban's hard network limit is 128 KB per contract.  We enforce 100 KB here
+# to leave headroom before hitting that wall (issue #1022).
+WASM_SIZE_BUDGET_KB ?= 100
+
+## Fail the build if any compiled WASM exceeds WASM_SIZE_BUDGET_KB kilobytes
+wasm-size-check: build
+	@echo "Checking WASM binary sizes (budget: $(WASM_SIZE_BUDGET_KB) KB)..."
+	@failed=0; \
+	for f in $(WASM_DIR)/*.wasm; do \
+	  name=$$(basename "$$f"); \
+	  size=$$(du -k "$$f" | cut -f1); \
+	  if [ "$$size" -gt "$(WASM_SIZE_BUDGET_KB)" ]; then \
+	    echo "  FAIL $$name: $${size} KB exceeds budget of $(WASM_SIZE_BUDGET_KB) KB"; \
+	    failed=1; \
+	  else \
+	    echo "  OK   $$name: $${size} KB"; \
+	  fi; \
+	done; \
+	if [ "$$failed" -eq 1 ]; then \
+	  echo "One or more contracts exceed the WASM size budget."; \
+	  exit 1; \
+	fi
+	@echo "All contracts within budget."

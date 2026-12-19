@@ -13,7 +13,8 @@ SOURCE="${SOURCE:-deployer}"
 WASM_DIR="$ROOT/contracts/target/wasm32v1-none/release"
 STATE_FILE="$ROOT/scripts/.deploy-state"
 
-log()  { echo "[deploy] $*"; }
+# Logs go to stderr: deploy_contract's stdout is captured as the contract ID.
+log()  { echo "[deploy] $*" >&2; }
 die()  { echo "[deploy] ERROR: $*" >&2; exit 1; }
 
 state_get() { grep "^$1=" "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true; }
@@ -47,8 +48,7 @@ deploy_contract() {
     addr=$(stellar contract deploy \
         --wasm "$wasm" \
         --source "$SOURCE" \
-        --network "$NETWORK" \
-        2>/dev/null)
+        --network "$NETWORK") || die "Deploying $name failed"
     state_set "$name" "$addr"
     log "$name → $addr"
     echo "$addr"
@@ -57,13 +57,15 @@ deploy_contract() {
 # ── Deploy in dependency order ────────────────────────────────────────────────
 
 ORACLE_ID=$(deploy_contract "parashield-oracle-verifier")
+RISK_POOL_ID=$(deploy_contract "parashield-risk-pool")
 POLICY_ID=$(deploy_contract "parashield-policy-engine")
 CLAIMS_ID=$(deploy_contract "parashield-claims-processor")
+DAO_ID=$(deploy_contract "parashield-governance-dao")
 
 # ── Get USDC testnet address ──────────────────────────────────────────────────
 
-# Stellar testnet USDC (Circle-issued)
-USDC_TESTNET="GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+# Stellar testnet USDC SAC contract address (Circle-issued: USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)
+USDC_TESTNET="${USDC_TESTNET:-CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA}"
 
 # ── Initialize contracts ──────────────────────────────────────────────────────
 
@@ -87,6 +89,14 @@ stellar contract invoke \
     --usdc_token "$USDC_TESTNET" \
     --oracle_address "$ORACLE_ID"
 
+log "Initializing risk-pool..."
+stellar contract invoke \
+    --id "$RISK_POOL_ID" \
+    --source "$SOURCE" \
+    --network "$NETWORK" \
+    -- initialize \
+    --admin "$DEPLOYER_ADDR"
+
 log "Initializing claims-processor..."
 stellar contract invoke \
     --id "$CLAIMS_ID" \
@@ -95,7 +105,9 @@ stellar contract invoke \
     -- initialize \
     --admin "$DEPLOYER_ADDR" \
     --policy_engine "$POLICY_ID" \
-    --oracle_verifier "$ORACLE_ID"
+    --risk_pool "$RISK_POOL_ID" \
+    --oracle_verifier "$ORACLE_ID" \
+    --staleness_threshold 604800
 
 log "Wiring claims-processor into policy-engine..."
 stellar contract invoke \
@@ -106,14 +118,34 @@ stellar contract invoke \
     --admin "$DEPLOYER_ADDR" \
     --claims_processor "$CLAIMS_ID"
 
+log "Initializing governance-dao..."
+# Testnet governance configuration:
+# - proposal_threshold: 100 tokens (lower than mainnet for testing)
+# - total_supply: 10M tokens (smaller supply for testnet)
+# - quorum_bps: 500 = 5% quorum (lower for easier testnet testing)
+# - majority_bps: 5100 = 51% majority
+# - voting_period: 86400 = 1 day (shorter for faster testing)
+# - proposal_timelock: 3600 = 1 hour (shorter for faster testing)
+# - discussion_period: 1800 = 30 minutes
+# - vote_weight_cap: 0 = no cap
+stellar contract invoke \
+    --id "$DAO_ID" \
+    --source "$SOURCE" \
+    --network "$NETWORK" \
+    -- initialize \
+    --admin "$DEPLOYER_ADDR" \
+    --config '{"gov_token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC", "proposal_threshold": "1000000000", "total_supply": "10000000000000000", "quorum_bps": 500, "majority_bps": 5100, "voting_period": 86400, "proposal_timelock": 3600, "discussion_period": 1800, "vote_weight_cap": 0}'
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 
 log ""
 log "=== Deployment complete ==="
 log "Network:          $NETWORK"
 log "Oracle Verifier:  $ORACLE_ID"
+log "Risk Pool:        $RISK_POOL_ID"
 log "Policy Engine:    $POLICY_ID"
 log "Claims Processor: $CLAIMS_ID"
+log "Governance DAO:   $DAO_ID"
 log ""
 log "Next steps:"
 log "  1. Register an oracle: stellar contract invoke --id $ORACLE_ID ... -- add_oracle --oracle <ADDR> --data_type weather --weight 90"

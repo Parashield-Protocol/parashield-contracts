@@ -21,9 +21,9 @@ claims-processor ← (policy-engine + oracle-verifier addresses passed at init)
 ## How a policy works
 
 ```
-1.  Admin creates product — e.g. "Kisumu rainfall < 50mm, 5% premium, max 1000 USDC"
+1.  Admin creates product — e.g. "Kisumu rainfall < 50mm, 5% annual premium, max 1000 USDC"
 2.  Buyer calls buy_policy(product_id, coverage=100 USDC, duration=30 days, key="kis2606")
-      → 5 USDC premium pulled from buyer into policy-engine contract
+      → 0.410959 USDC premium (5% × 30/365) pulled from buyer into policy-engine contract
 3.  Oracle backend runs hourly:
       oracle-verifier.submit_data("weather", "kis2606", 32_000_000, 95, ts)
       (32mm observed — 7-decimal fixed point: 32_000_000 = 32.0000000)
@@ -65,13 +65,15 @@ The policy-engine contract holds USDC directly and executes `token.transfer` to 
 |---|---|---|
 | `initialize(admin)` | — | one-time setup |
 | `add_oracle(admin, oracle, data_type, weight)` | admin | register oracle wallet |
-| `remove_oracle(admin, oracle, data_type)` | admin | soft-deactivate |
-| `submit_data(oracle, data_type, key, value, confidence, ts)` | oracle | submit reading |
+| `remove_oracle(admin, oracle, data_type)` | admin | delete registration (stake, reputation and past readings are kept) |
+| `submit_data(oracle, data_type: Symbol, key: String, value, confidence, ts)` | oracle | submit reading |
 | `verify_trigger(data_type, key, condition) → bool` | public | used by claims-processor |
 | `get_data(data_type, key) → OracleDataPoint` | public | latest reading |
 | `get_aggregated(data_type, key) → AggregatedData` | public | median across all oracles |
 
 `value` is 7-decimal fixed point. `50mm rainfall = 500_000_000`.
+
+`key` is a `String` of 1–64 bytes in every oracle-verifier function. Encode it as `ScVal::String`, never `ScVal::Symbol` — see [docs/oracle-key-format.md](docs/oracle-key-format.md).
 
 `TriggerCondition { data_type, key, threshold, comparison: LessThan | GreaterThan | Equal }`
 
@@ -82,7 +84,9 @@ The policy-engine contract holds USDC directly and executes `token.transfer` to 
 | `initialize(admin, usdc_token, oracle)` | — | one-time setup |
 | `set_claims_processor(admin, cp)` | admin | wire the claims-processor |
 | `create_product(admin, params)` | admin | define new insurance product |
-| `pause_product(admin, id)` | admin | block new purchases |
+| `pause_product(admin, id)` | admin | block new purchases; reversible |
+| `unpause_product(admin, id)` | admin | resume sales of a paused product |
+| `deprecate_product(admin, id)` | admin | permanently retire; frees the name and oracle key |
 | `buy_policy(buyer, product_id, coverage, duration_days, oracle_key) → u128` | buyer | purchase, pulls premium |
 | `cancel_policy(policyholder, id) → i128` | policyholder | refund premium |
 | `pay_claim(claims_processor, id)` | claims-processor | transfer coverage to policyholder |
@@ -91,7 +95,7 @@ The policy-engine contract holds USDC directly and executes `token.transfer` to 
 | `get_product(id) → InsuranceProduct` | public | read product definition |
 | `get_user_policies(user) → Vec<u128>` | public | policy IDs for a wallet |
 
-Premium: `coverage_amount × premium_rate_bps / 10_000`
+Premium: `ceil(coverage_amount × premium_rate_bps × duration_days / (365 × 10_000))`. The rate is annual; see [docs/economics.md](docs/economics.md#premium-rate).
 
 ### claims-processor
 

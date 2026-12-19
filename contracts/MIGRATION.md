@@ -204,6 +204,13 @@ For each version bump, document:
 
 ### OracleVerifier
 - Oracle data points are stored by (data_type, key)
+- **`key` changed from `Symbol` to `String` (#992).** This changes the ABI of
+  every function taking a `key`, the `key` field of events, and the storage keys
+  `DataPoints`, `EncryptedDataPoints`, `LastReadingTimestamp` and
+  `LastKeySubmission`. There is no on-chain migration: entries written under a
+  `Symbol` key become unreachable, and oracles must resubmit current readings.
+  Deploy the oracle-verifier and claims-processor together, and switch clients to
+  `ScVal::String` at the same time
 - Migrations should iterate through all data points
 
 ### GovernanceDao
@@ -213,3 +220,122 @@ For each version bump, document:
 ### RiskPool
 - LP positions are stored by provider address
 - Migrations should iterate through all LP positions
+
+---
+
+## Completed Migrations — PolicyEngine
+
+### v2 → v3 (no storage changes)
+
+`migrate_v2_to_v3` is intentionally empty. Version 3 was a code-only change
+(internal refactors and new validation logic) that required no storage schema
+changes. Upgrading from v2 to v3 is a no-op migration; the upgrade call still
+increments the stored version and emits a `ContractUpgraded` event.
+
+**How to upgrade:**
+
+```bash
+# 1. Build the new WASM.
+make build
+
+# 2. Compute the new WASM hash.
+stellar contract install \
+  --source "$SOURCE" \
+  --network "$NETWORK" \
+  --wasm contracts/target/wasm32v1-none/release/parashield_policy_engine.wasm
+
+# 3. Call upgrade with new_version = 3.
+stellar contract invoke \
+  --id "$POLICY_ENGINE_ID" \
+  --source "$SOURCE" \
+  --network "$NETWORK" \
+  -- upgrade \
+    --admin "$ADMIN_ADDR" \
+    --new_wasm_hash "<hash from step 2>" \
+    --new_version 3
+
+# 4. Verify the version.
+stellar contract invoke \
+  --id "$POLICY_ENGINE_ID" \
+  --network "$NETWORK" \
+  -- get_version
+# Expected output: 3
+```
+
+**Rollback:** Not possible on-chain once the WASM is swapped. Keep the v2 WASM
+hash on hand so you can redeploy to a fresh contract if needed.
+
+---
+
+### v3 → v4 (normalized product name index)
+
+Version 4 introduced a secondary persistent index — `StorageKey::NormalizedProductName`
+— that maps a lowercased, unicode-normalised product name to a list of product
+IDs. This lets `get_products_by_name` and duplicate-name checks run in O(1)
+rather than scanning all products.
+
+**What `migrate_v3_to_v4` does:**
+
+1. Reads `NextProductId` from instance storage to know the range `1..next_product_id`.
+2. For each product ID in that range, loads the `InsuranceProduct` from persistent
+   storage.
+3. Skips products with status `Deprecated`.
+4. Computes `normalize_product_name` (lowercase + NFC unicode normalisation) for
+   the product's `name` field.
+5. Appends the product ID to the `NormalizedProductName(normalized)` persistent
+   entry, creating it if it does not yet exist.
+6. Extends the TTL of a newly created entry to `TTL_EXTEND_TO`.
+
+**How to upgrade:**
+
+```bash
+# 1. Build the new WASM.
+make build
+
+# 2. Install and capture the hash.
+NEW_HASH=$(stellar contract install \
+  --source "$SOURCE" \
+  --network "$NETWORK" \
+  --wasm contracts/target/wasm32v1-none/release/parashield_policy_engine.wasm)
+
+# 3. Upgrade to version 4.  The migration runs before the WASM swap.
+stellar contract invoke \
+  --id "$POLICY_ENGINE_ID" \
+  --source "$SOURCE" \
+  --network "$NETWORK" \
+  -- upgrade \
+    --admin "$ADMIN_ADDR" \
+    --new_wasm_hash "$NEW_HASH" \
+    --new_version 4
+
+# 4. Verify.
+stellar contract invoke \
+  --id "$POLICY_ENGINE_ID" \
+  --network "$NETWORK" \
+  -- get_version
+# Expected output: 4
+```
+
+**Gas note:** The migration iterates every non-deprecated product once.  At the
+time this was written the testnet deployment had four products, so cost is
+negligible. If the product count grows above a few hundred before this migration
+runs, consider splitting it: call `upgrade` to run up to version 4, then
+immediately call a separate admin function (if one is added) to backfill
+remaining index entries in batches.
+
+**Verification after upgrade:**
+
+```bash
+# Products should still be retrievable by name.
+stellar contract invoke \
+  --id "$POLICY_ENGINE_ID" \
+  --network "$NETWORK" \
+  -- get_products_by_name \
+    --name "Crop_Drought_Insurance"
+# Expected: list containing the product ID created by create_products.sh
+```
+
+**Rollback:** Not possible on-chain. The index entries added by the migration
+are additive and do not affect existing product data. If the WASM must be rolled
+back, re-install the v3 WASM and call `upgrade` with `new_version = 3` — the
+index entries will be ignored by the v3 code.
