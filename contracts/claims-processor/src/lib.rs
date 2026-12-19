@@ -1404,7 +1404,8 @@ impl ClaimsProcessor {
     /// based on their submission timestamp. This ensures older claims are settled
     /// before newer ones, preventing unfair advantage to recently submitted claims.
     /// The pending queue maintains insertion order, and this function processes
-    /// from index 0 (oldest) onwards.
+    /// from index 0 (oldest) onwards. There is no priority lane: equal timestamps
+    /// keep their insertion order. See `docs/CLAIM_PROCESSING_ORDER.md` (#1035).
     ///
     /// `limit` is clamped to [`MAX_BATCH_SIZE`]. Passing a larger value (or
     /// `u32::MAX`) is not an error — it simply settles the first
