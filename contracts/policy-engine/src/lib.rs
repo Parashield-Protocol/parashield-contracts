@@ -342,25 +342,17 @@ impl PolicyEngine {
             .instance()
             .set(&StorageKey::CategoryRegistry, &default_categories);
 
-        let default_types: Vec<Symbol> = soroban_sdk::vec![
-            &env,
-            symbol_short!("weather"),
-            symbol_short!("flight"),
-            symbol_short!("disaster"),
-            symbol_short!("onchain"),
-            symbol_short!("defi"),
-            symbol_short!("health"),
-        ];
-        for i in 0..default_types.len() {
-            let dt = default_types.get_unchecked(i);
+        // Seed the default oracle data types from the shared protocol registry
+        // in parashield-common so this list cannot drift from oracle-verifier (#1039).
+        let mut default_types: Vec<Symbol> = Vec::new(&env);
+        for name in parashield_common::ORACLE_DATA_TYPES {
+            let dt = Symbol::new(&env, name);
+            default_types.push_back(dt.clone());
             env.storage()
                 .persistent()
                 .set(&StorageKey::RegisteredOracleDataType(dt.clone()), &true);
             Self::extend_to_max(&env, &StorageKey::RegisteredOracleDataType(dt.clone()));
-            let trigger_type = if dt == symbol_short!("flight")
-                || dt == symbol_short!("disaster")
-                || dt == symbol_short!("health")
-            {
+            let trigger_type = if parashield_common::is_event_oracle_data_type(name) {
                 TriggerType::Binary
             } else {
                 TriggerType::Threshold
@@ -1826,19 +1818,25 @@ impl PolicyEngine {
         Self::extend_to_max(&env, &trigger_key);
     }
 
+    /// Whether `data_type` is one of the default oracle data types from the
+    /// shared registry in parashield-common (#1039).
+    fn is_default_oracle_data_type(env: &Env, data_type: &Symbol) -> bool {
+        let value = data_type.to_symbol_val();
+        match SymbolStr::try_from_val(env, &value) {
+            Ok(sym_str) => {
+                let name: &str = sym_str.as_ref();
+                parashield_common::is_known_oracle_data_type(name)
+            }
+            Err(_) => false,
+        }
+    }
+
     /// Return true if `data_type` is currently registered (issue #745).
     pub fn is_oracle_data_type_registered(env: Env, data_type: Symbol) -> bool {
         env.storage()
             .persistent()
             .get(&StorageKey::RegisteredOracleDataType(data_type.clone()))
-            .unwrap_or_else(|| {
-                data_type == symbol_short!("weather")
-                    || data_type == symbol_short!("flight")
-                    || data_type == symbol_short!("disaster")
-                    || data_type == symbol_short!("onchain")
-                    || data_type == symbol_short!("defi")
-                    || data_type == symbol_short!("health")
-            })
+            .unwrap_or_else(|| Self::is_default_oracle_data_type(&env, &data_type))
     }
 
     /// Return all currently registered oracle data types (issue #745).
@@ -1847,15 +1845,11 @@ impl PolicyEngine {
             .instance()
             .get(&StorageKey::OracleDataTypeRegistry)
             .unwrap_or_else(|| {
-                soroban_sdk::vec![
-                    &env,
-                    symbol_short!("weather"),
-                    symbol_short!("flight"),
-                    symbol_short!("disaster"),
-                    symbol_short!("onchain"),
-                    symbol_short!("defi"),
-                    symbol_short!("health"),
-                ]
+                let mut types: Vec<Symbol> = Vec::new(&env);
+                for name in parashield_common::ORACLE_DATA_TYPES {
+                    types.push_back(Symbol::new(&env, name));
+                }
+                types
             })
     }
 
@@ -2711,18 +2705,9 @@ impl PolicyEngine {
     }
 
     fn migrate_v4_to_v5(env: &Env) {
-        for data_type in [
-            symbol_short!("weather"),
-            symbol_short!("flight"),
-            symbol_short!("disaster"),
-            symbol_short!("onchain"),
-            symbol_short!("defi"),
-            symbol_short!("health"),
-        ] {
-            let trigger_type = if data_type == symbol_short!("flight")
-                || data_type == symbol_short!("disaster")
-                || data_type == symbol_short!("health")
-            {
+        for name in parashield_common::ORACLE_DATA_TYPES {
+            let data_type = Symbol::new(env, name);
+            let trigger_type = if parashield_common::is_event_oracle_data_type(name) {
                 TriggerType::Binary
             } else {
                 TriggerType::Threshold
