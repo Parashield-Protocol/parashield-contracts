@@ -331,11 +331,21 @@ impl GovernanceDao {
 
     /// Create a new governance proposal targeting `target::function(args)`.
     ///
-    /// The proposer must hold at least `config.proposal_threshold` gov
-    /// tokens; that exact amount is locked (transferred into the DAO) as a
-    /// deposit. Failed and cancelled proposals refund it in full. Passed
-    /// proposals retain it until execution, when the target's returned
-    /// completion basis points determine the proportional refund.
+    /// The proposer must hold at least the effective threshold (base
+    /// `config.proposal_threshold` scaled by any applicable risk/upgrade
+    /// multiplier); that exact amount is locked (transferred into the DAO) as
+    /// the proposal creation bond (`proposal.deposit`).
+    ///
+    /// Bond refund rules (always settled using `proposal.deposit`, never live
+    /// `config.proposal_threshold`):
+    /// - Defeated (`Failed` via `finalize`/`finalize_batch`/`reclaim_deposit`)
+    ///   or admin-cancelled (`Cancelled`): 100% refunded to `proposer`.
+    /// - `Passed`: retained in escrow until `execute()`.
+    /// - `Executed`: refunded proportionally to the target's returned `u32`
+    ///   completion basis points (`0..=10_000`), or 100% for unit/non-`u32`
+    ///   returns; any unrefunded remainder is retained by the DAO.
+    /// - `Expired` (past `execution_deadline`) or vetoed (`is_vetoed`):
+    ///   forfeited / retained by the DAO (no refund).
     pub fn create_proposal(
         env: Env,
         proposer: Address,
@@ -1500,10 +1510,12 @@ impl GovernanceDao {
 
     /// Mark a Passed proposal as Executed once its timelock has expired.
     ///
-    /// Requires `status == Passed` and `now >= execution_time`. The target
-    /// invocation is atomic. A target may return completion basis points to
-    /// determine the proportional deposit refund; unit and non-u32 returns
-    /// retain the legacy full-refund behavior.
+    /// Requires `status == Passed`, `!is_vetoed`, and `now >= execution_time`.
+    /// If `now > execution_deadline`, transitions the proposal to `Expired` and
+    /// retains `proposal.deposit` in the DAO without refund. Otherwise, the
+    /// target invocation is atomic: a `u32` return in `0..=10_000` sets the
+    /// proportional deposit refund (with any remainder retained by the DAO),
+    /// while unit and non-`u32` returns retain the legacy full-refund behavior.
     pub fn execute(env: Env, proposal_id: u64) {
         let mut proposal: Proposal = env
             .storage()
