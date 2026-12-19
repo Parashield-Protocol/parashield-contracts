@@ -80,6 +80,30 @@ validate_args() {
     done
 }
 
+# Helper: verify a deploy script fails closed on its required inputs.
+# Catches a script losing `set -euo pipefail` or an explicit guard on a
+# required env var, both of which would let it proceed with empty values.
+check_script_guards() {
+    local script="$1"
+    shift
+
+    if [ ! -f "$script" ]; then
+        err "Deploy script not found: $script"
+        return
+    fi
+
+    if ! grep -q '^set -euo pipefail' "$script"; then
+        err "$script does not enable set -euo pipefail"
+    fi
+
+    local var
+    for var in "$@"; do
+        if ! grep -Eq -- "-[nz] \"\\\$\{?${var}(:-)?\}?\"" "$script"; then
+            err "$script does not abort when $var is missing"
+        fi
+    done
+}
+
 # ── Validate oracle-verifier initialization ──────────────────────────────────
 
 validate_args "parashield-oracle-verifier" "initialize" \
@@ -117,6 +141,23 @@ validate_args "parashield-governance-dao" "initialize" \
 validate_args "parashield-policy-engine" "set_claims_processor" \
     "admin" \
     "claims_processor"
+
+# ── Validate deploy script env guards ─────────────────────────────────────────
+
+log "Checking deploy scripts fail closed on missing env..."
+
+check_script_guards "$ROOT/scripts/deploy_testnet.sh" \
+    SOURCE NETWORK USDC_TESTNET
+check_script_guards "$ROOT/scripts/deploy_mainnet.sh" \
+    SOURCE
+check_script_guards "$ROOT/scripts/register_oracle.sh" \
+    ORACLE_VERIFIER_ID ORACLE_ADDRESS
+check_script_guards "$ROOT/scripts/submit_oracle_data.sh" \
+    ORACLE_VERIFIER_ID KEY VALUE
+check_script_guards "$ROOT/scripts/create_products.sh" \
+    POLICY_ID USDC_TOKEN
+check_script_guards "$ROOT/scripts/check_balances.sh" \
+    POLICY_ENGINE_ID RISK_POOL_ID USDC_ID
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 

@@ -194,6 +194,10 @@ CLAIMS_ID=$(deploy_contract "parashield-claims-processor")
 POOL_ID=$(deploy_contract "parashield-risk-pool")
 DAO_ID=$(deploy_contract "parashield-governance-dao")
 
+for id_var in ORACLE_ID POLICY_ID CLAIMS_ID POOL_ID DAO_ID; do
+  [[ -n "${!id_var}" ]] || die "$id_var is empty; deployment did not return a contract ID."
+done
+
 # ── Initialize Governance DAO ─────────────────────────────────────────────────
 
 log "Initializing Governance DAO..."
