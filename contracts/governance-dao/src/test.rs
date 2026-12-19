@@ -560,6 +560,60 @@ fn test_proposal_timelock_execution() {
 }
 
 #[test]
+fn execute_passed_proposal_at_timelock_eta() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let voter = Address::generate(&env);
+    let target = env.register(MockTarget, ());
+    let gov_token_id = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    token::StellarAssetClient::new(&env, &gov_token_id)
+        .mint(&voter, &1_000_000_0000000i128);
+
+    let dao_id = env.register(GovernanceDao, ());
+    let dao = GovernanceDaoClient::new(&env, &dao_id);
+    dao.initialize(
+        &admin,
+        &DaoConfig {
+            gov_token: gov_token_id,
+            total_supply: 1_000_000_0000000i128,
+            proposal_threshold: 10_000_0000000i128,
+            quorum_bps: 1_000,
+            majority_bps: 5_100,
+            voting_period: 604800,
+            proposal_timelock: 604800,
+            discussion_period: 0,
+            vote_weight_cap: 0,
+        },
+    );
+
+    let args: Vec<Val> = Vec::new(&env);
+    let pid = dao.create_proposal(
+        &voter,
+        &Bytes::from_slice(&env, b"Execute at ETA"),
+        &target,
+        &Symbol::new(&env, "upgrade"),
+        &args,
+        &Bytes::from_slice(&env, b"Impact analysis: no material risk identified."),
+    );
+    dao.vote(&voter, &pid, &VoteChoice::For);
+
+    env.ledger()
+        .with_mut(|l| l.timestamp = 604800 + 86400 + 1);
+    dao.finalize(&pid);
+
+    let proposal = dao.get_proposal(&pid);
+    env.ledger()
+        .with_mut(|l| l.timestamp = proposal.execution_time);
+    dao.execute(&pid);
+
+    assert_eq!(dao.get_proposal(&pid).status, ProposalStatus::Executed);
+}
+
+#[test]
 fn test_finalize_cooldown_delay_enforced() {
     let (env, dao, _admin, voter1, _voter2, target) = setup();
 

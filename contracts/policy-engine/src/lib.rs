@@ -1623,7 +1623,7 @@ impl PolicyEngine {
         if offset >= len {
             return paginated;
         }
-        let end = (offset + limit).min(len);
+        let end = offset.saturating_add(limit).min(len);
         for i in offset..end {
             paginated.push_back(all.get_unchecked(i));
         }
@@ -2213,6 +2213,12 @@ impl PolicyEngine {
     /// Record a newly created (or backfilled) policy in its product's O(1) stats
     /// counters and mark it as counted so backfill remains strictly idempotent (issue #821).
     fn record_policy_created_in_stats(env: &Env, policy: &Policy) {
+        let counted_key = StorageKey::PolicyStatsCounted(policy.id);
+        env.storage().persistent().set(&counted_key, &true);
+        env.storage()
+            .persistent()
+            .extend_ttl(&counted_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+
         let stats_key = StorageKey::ProductStats(policy.product_id);
         let mut stats: ProductStats =
             env.storage()
@@ -2248,12 +2254,6 @@ impl PolicyEngine {
         env.storage()
             .persistent()
             .extend_ttl(&stats_key, TTL_THRESHOLD, TTL_EXTEND_TO);
-
-        let counted_key = StorageKey::PolicyStatsCounted(policy.id);
-        env.storage().persistent().set(&counted_key, &true);
-        env.storage()
-            .persistent()
-            .extend_ttl(&counted_key, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
     /// Decrement `active_policies` when an active policy transitions to

@@ -1349,6 +1349,54 @@ fn test_create_product_minimum_oracle_key_succeeds() {
     assert!(id > 0);
 }
 
+/// oracle_key of exactly 9 chars must be accepted.
+#[test]
+fn test_create_product_maximum_oracle_key_succeeds() {
+    let (env, admin, _oracle, _usdc, contract_id) = setup();
+    let client = PolicyEngineClient::new(&env, &contract_id);
+    let id = client.create_product(
+        &admin,
+        &CreateProductParams {
+            name: symbol_short!("ok"),
+            category: symbol_short!("crop"),
+            oracle_key: symbol_short!("abcdefghi"),
+            trigger_type: TriggerType::Threshold,
+            oracle_data_type: symbol_short!("weather"),
+            trigger_threshold: 50_000_000,
+            trigger_comparison: TriggerComparison::LessThan,
+            coverage_min: 100_000_000,
+            coverage_max: 10_000_000_000,
+            premium_rate_bps: 500,
+            max_duration_days: 365,
+        },
+    );
+    assert!(id > 0);
+}
+
+/// oracle_key longer than 9 chars must be rejected even when Symbol accepts it.
+#[test]
+#[should_panic(expected = "Error(Contract, #20)")]
+fn test_create_product_ten_char_oracle_key_panics() {
+    let (env, admin, _oracle, _usdc, contract_id) = setup();
+    let client = PolicyEngineClient::new(&env, &contract_id);
+    client.create_product(
+        &admin,
+        &CreateProductParams {
+            name: symbol_short!("bad"),
+            category: symbol_short!("crop"),
+            oracle_key: Symbol::new(&env, "abcdefghij"),
+            trigger_type: TriggerType::Threshold,
+            oracle_data_type: symbol_short!("weather"),
+            trigger_threshold: 50_000_000,
+            trigger_comparison: TriggerComparison::LessThan,
+            coverage_min: 100_000_000,
+            coverage_max: 10_000_000_000,
+            premium_rate_bps: 500,
+            max_duration_days: 365,
+        },
+    );
+}
+
 /// Single-char oracle_key must be rejected with InvalidOracleKey (#20).
 #[test]
 #[should_panic(expected = "Error(Contract, #20)")]
