@@ -12,6 +12,8 @@ RISK_POOL_ID="${RISK_POOL_ID:-}"
 USDC_ID="${USDC_ID:-}"
 NETWORK="${NETWORK:-testnet}"
 
+[[ -n "$POLICY_ENGINE_ID" ]] || { echo "Error: POLICY_ENGINE_ID not set" >&2; exit 1; }
+[[ -n "$RISK_POOL_ID" ]] || { echo "Error: RISK_POOL_ID not set" >&2; exit 1; }
 [[ -n "$USDC_ID" ]] || { echo "Error: USDC_ID not set" >&2; exit 1; }
 
 log() { echo "[check-balances] $*"; }

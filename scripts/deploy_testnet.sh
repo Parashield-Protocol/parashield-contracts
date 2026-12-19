@@ -17,6 +17,15 @@ STATE_FILE="$ROOT/scripts/.deploy-state"
 log()  { echo "[deploy] $*" >&2; }
 die()  { echo "[deploy] ERROR: $*" >&2; exit 1; }
 
+# Required inputs: fail closed instead of running with empty values.
+[[ -n "$SOURCE" ]] || die "SOURCE is empty. Set SOURCE to a Stellar key name."
+[[ -n "$NETWORK" ]] || die "NETWORK is empty. Set NETWORK to a Stellar network name."
+command -v stellar >/dev/null 2>&1 || die "stellar CLI not found. Install from https://github.com/stellar/stellar-cli"
+
+# Resolve the source key before building so a missing key aborts early.
+DEPLOYER_ADDR=$(stellar keys address "$SOURCE") || die "Source key '$SOURCE' not found."
+[[ -n "$DEPLOYER_ADDR" ]] || die "Could not resolve address for source key '$SOURCE'."
+
 state_get() { grep "^$1=" "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true; }
 state_set() { grep -v "^$1=" "$STATE_FILE" 2>/dev/null > "$STATE_FILE.tmp" || true; echo "$1=$2" >> "$STATE_FILE.tmp"; mv "$STATE_FILE.tmp" "$STATE_FILE"; }
 
@@ -62,14 +71,17 @@ POLICY_ID=$(deploy_contract "parashield-policy-engine")
 CLAIMS_ID=$(deploy_contract "parashield-claims-processor")
 DAO_ID=$(deploy_contract "parashield-governance-dao")
 
+for id_var in ORACLE_ID RISK_POOL_ID POLICY_ID CLAIMS_ID DAO_ID; do
+    [[ -n "${!id_var}" ]] || die "$id_var is empty; deployment did not return a contract ID."
+done
+
 # ── Get USDC testnet address ──────────────────────────────────────────────────
 
 # Stellar testnet USDC SAC contract address (Circle-issued: USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)
 USDC_TESTNET="${USDC_TESTNET:-CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA}"
+[[ -n "$USDC_TESTNET" ]] || die "USDC_TESTNET is empty."
 
 # ── Initialize contracts ──────────────────────────────────────────────────────
-
-DEPLOYER_ADDR=$(stellar keys address "$SOURCE")
 
 log "Initializing oracle-verifier..."
 stellar contract invoke \
