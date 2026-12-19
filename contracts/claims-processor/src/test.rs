@@ -651,6 +651,24 @@ fn test_initialize_with_valid_addresses_succeeds() {
     assert_eq!(stored_admin, admin);
 }
 
+/// Calling initialize a second time must revert with AlreadyInitialized (#1040).
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")]
+fn test_double_initialize_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin           = Address::generate(&env);
+    let policy_engine   = Address::generate(&env);
+    let risk_pool       = Address::generate(&env);
+    let oracle_verifier = Address::generate(&env);
+
+    let claims_id = env.register(ClaimsProcessor, ());
+    let client = ClaimsProcessorClient::new(&env, &claims_id);
+    client.initialize(&admin, &policy_engine, &risk_pool, &oracle_verifier, &604_800u64);
+    client.initialize(&admin, &policy_engine, &risk_pool, &oracle_verifier, &604_800u64);
+}
+
 /// Note: In Soroban SDK, Address objects are type-safe and cannot be created with invalid format.
 /// The validation function is a defensive measure for future extensibility.
 /// This test verifies that the validation logic exists and would catch format issues
