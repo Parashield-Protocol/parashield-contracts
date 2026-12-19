@@ -179,6 +179,11 @@ fn get_user_policies_tracks_multiple_policies() {
     assert_eq!(p2.len(), 1);
     assert_ne!(p1.get(0), p2.get(0));
 
+    // A very large page size must not overflow when added to a nonzero offset.
+    let remaining = pe.get_user_policies(&user, &1u32, &u32::MAX);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining.get(0), p2.get(0));
+
     // Verify offset out of bounds
     let p3 = pe.get_user_policies(&user, &2u32, &1u32);
     assert_eq!(p3.len(), 0);
