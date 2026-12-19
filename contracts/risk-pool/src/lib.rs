@@ -100,7 +100,9 @@ const PARAMETER_TIMELOCK_SECONDS: u64 = 2 * 24 * 60 * 60;
 const FEE_UPDATE_COOLDOWN_SECONDS: u64 = 24 * 60 * 60;
 
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
-use parashield_common::{ADMIN_TRANSFER_TIMELOCK, TTL_EXTEND_TO, TTL_THRESHOLD, ZERO_ADDRESS};
+use parashield_common::{
+    ADMIN_TRANSFER_TIMELOCK, TTL_EXTEND_TO, TTL_THRESHOLD, ZERO_ADDRESS, ZERO_CONTRACT_ADDRESS,
+};
 
 #[contracttype]
 pub(crate) enum StorageKey {
@@ -3730,7 +3732,9 @@ impl RiskPool {
     /// path (issue #647).
     fn require_not_zero_address(env: &Env, address: &Address) {
         let zero = Address::from_string(&soroban_sdk::String::from_str(env, ZERO_ADDRESS));
-        if *address == zero {
+        let zero_contract =
+            Address::from_string(&soroban_sdk::String::from_str(env, ZERO_CONTRACT_ADDRESS));
+        if *address == zero || *address == zero_contract {
             panic_with_error!(env, Error::InvalidAddress);
         }
     }

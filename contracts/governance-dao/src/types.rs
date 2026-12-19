@@ -8,9 +8,7 @@ use soroban_sdk::{contracttype, Address, Bytes, BytesN, Symbol, Val, Vec};
 // pass rather than partially here.
 pub const FINALIZE_DELAY: u64 = 24 * 3600;
 
-/// Approximate Stellar ledger close time in seconds, used to convert
-/// wall-clock TTL windows into ledger counts for `extend_ttl`.
-pub const LEDGER_SECONDS: u64 = 5;
+pub use parashield_common::LEDGER_SECONDS;
 
 /// Extra buffer (beyond voting period + finalize delay + timelock) added to
 /// proposal/vote/locked-balance TTLs so `withdraw_tokens`/`execute` still

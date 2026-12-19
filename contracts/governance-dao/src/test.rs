@@ -402,6 +402,65 @@ fn execute_failed_proposal_panics() {
 }
 
 #[test]
+fn empty_supply_proposal_with_no_turnout_fails_without_dividing_by_zero() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let proposer = Address::generate(&env);
+    let gov_token_id = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    token::StellarAssetClient::new(&env, &gov_token_id).mint(&proposer, &2_000_000_0000000i128);
+
+    let target = env.register(MockTarget, ());
+    let dao_id = env.register(GovernanceDao, ());
+    let dao = GovernanceDaoClient::new(&env, &dao_id);
+    dao.initialize(
+        &admin,
+        &DaoConfig {
+            gov_token: gov_token_id,
+            total_supply: 0,
+            proposal_threshold: 1_000_0000000i128,
+            quorum_bps: 1_000,
+            majority_bps: 5_100,
+            voting_period: VOTING_PERIOD,
+            proposal_timelock: 0,
+            discussion_period: 0,
+            vote_weight_cap: 0,
+        },
+    );
+
+    let args: Vec<Val> = Vec::new(&env);
+    let pid = dao.create_proposal(
+        &proposer,
+        &Bytes::from_slice(&env, b"Empty supply"),
+        &target,
+        &Symbol::new(&env, "update"),
+        &args,
+        &Bytes::from_slice(&env, b"Impact analysis: no material risk identified."),
+    );
+    let batch_pid = dao.create_proposal(
+        &proposer,
+        &Bytes::from_slice(&env, b"Empty supply batch"),
+        &target,
+        &Symbol::new(&env, "upgrade"),
+        &args,
+        &Bytes::from_slice(&env, b"Impact analysis: no material risk identified."),
+    );
+    env.ledger()
+        .with_mut(|l| l.timestamp += VOTING_PERIOD + 301);
+
+    dao.finalize(&pid);
+    let mut batch = Vec::new(&env);
+    batch.push_back(batch_pid);
+    dao.finalize_batch(&batch);
+
+    assert_eq!(dao.get_proposal(&pid).status, ProposalStatus::Failed);
+    assert_eq!(dao.get_proposal(&batch_pid).status, ProposalStatus::Failed);
+}
+
+#[test]
 fn admin_can_cancel_active_proposal() {
     let (env, dao, admin, voter1, _, target) = setup();
     let args: Vec<Val> = Vec::new(&env);

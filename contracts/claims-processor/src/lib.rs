@@ -67,7 +67,8 @@ trait IOracleVerifier {
 
 // Shared protocol constants — single source of truth in parashield-common (issue #342).
 use parashield_common::{
-    ADMIN_TRANSFER_TIMELOCK, MAX_ORACLE_VERIFY_BATCH, TTL_EXTEND_TO, TTL_THRESHOLD,
+    ADMIN_TRANSFER_TIMELOCK, LEDGER_SECONDS, MAX_ORACLE_VERIFY_BATCH, TTL_EXTEND_TO, TTL_THRESHOLD,
+    ZERO_ADDRESS, ZERO_CONTRACT_ADDRESS,
 };
 
 // ─── Batch processing ─────────────────────────────────────────────────────────
@@ -261,10 +262,6 @@ pub enum Error {
     /// Existing keeper records must be imported before keeper operations resume.
     KeeperRegistryMigrationRequired = 48,
 }
-
-/// Approximate Stellar ledger close time in seconds, used to convert
-/// wall-clock TTL windows into ledger counts for `extend_ttl`.
-const LEDGER_SECONDS: u64 = 5;
 
 /// Claim and PolicyClaim entries must survive from submission until the
 /// claim is finally settled (Paid/Rejected) — including disputes, which have
@@ -3657,16 +3654,13 @@ impl ClaimsProcessor {
         }
     }
 
-    /// Reject the all-zero Stellar account address. Nobody holds its
-    /// private key, so a claim filed for it would settle a payout that can
-    /// never be collected and would leave the policy permanently stuck in
-    /// `Claimed` state (issue #586).
+    /// Reject all-zero Stellar account and contract addresses. Nobody can
+    /// collect a payout settled for either address (issue #586, #973).
     fn require_not_zero_address(env: &Env, caller: &Address) {
-        let zero = Address::from_string(&soroban_sdk::String::from_str(
-            env,
-            "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
-        ));
-        if *caller == zero {
+        let zero = Address::from_string(&soroban_sdk::String::from_str(env, ZERO_ADDRESS));
+        let zero_contract =
+            Address::from_string(&soroban_sdk::String::from_str(env, ZERO_CONTRACT_ADDRESS));
+        if *caller == zero || *caller == zero_contract {
             panic_with_error!(env, Error::InvalidAddress);
         }
     }

@@ -10,26 +10,40 @@
 //! # Usage
 //!
 //! ```rust,ignore
-//! use parashield_common::{TTL_THRESHOLD, TTL_EXTEND_TO, ADMIN_TRANSFER_TIMELOCK};
+//! use parashield_common::{
+//!     LEDGER_SECONDS, TTL_THRESHOLD, TTL_EXTEND_TO, ADMIN_TRANSFER_TIMELOCK,
+//! };
 //! ```
 #![no_std]
 
 // ─── Storage TTL ──────────────────────────────────────────────────────────────
 
+/// Approximate Stellar ledger close time in seconds.
+///
+/// TTLs below are derived from wall-clock durations using this shared value so
+/// contracts do not silently assume different ledger timing.
+pub const LEDGER_SECONDS: u64 = 5;
+
+/// Wall-clock time before persistent entries are extended.
+pub const TTL_THRESHOLD_SECONDS: u64 = 30 * 24 * 60 * 60;
+
+/// Wall-clock lifetime to which persistent entries are extended.
+pub const TTL_EXTEND_TO_SECONDS: u64 = 365 * 24 * 60 * 60;
+
 /// Extend a persistent entry's TTL once it has fewer than ~30 days of life
-/// left (at ~5 s/ledger).
+/// left.
 ///
 /// Used by every contract that writes to `storage().persistent()`. When
 /// a persistent entry's remaining TTL falls below this value the contract
 /// extends it on the next write, preventing silent storage eviction.
-pub const TTL_THRESHOLD: u32 = 518_400; // ~30 days at 5 s/ledger
+pub const TTL_THRESHOLD: u32 = (TTL_THRESHOLD_SECONDS / LEDGER_SECONDS) as u32;
 
-/// Extend persistent entries out to ~1 year (at ~5 s/ledger).
+/// Extend persistent entries out to one year.
 ///
 /// Paired with [`TTL_THRESHOLD`]: once the threshold is crossed the entry
 /// is extended to this target, giving it roughly a year of life from the
 /// moment it was last touched.
-pub const TTL_EXTEND_TO: u32 = 6_312_000; // ~1 year at 5 s/ledger
+pub const TTL_EXTEND_TO: u32 = (TTL_EXTEND_TO_SECONDS / LEDGER_SECONDS) as u32;
 
 // ─── Admin rotation ───────────────────────────────────────────────────────────
 
@@ -63,6 +77,9 @@ pub const MAX_ORACLE_VERIFY_BATCH: u32 = 4;
 /// requires an environment. Centralising the StrKey here keeps every contract
 /// in agreement and makes an encoding change easy to update protocol-wide.
 pub const ZERO_ADDRESS: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+/// Stellar's canonical all-zero C-address (C...).
+pub const ZERO_CONTRACT_ADDRESS: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
 
 /// Returns `true` when `bytes` is a syntactically well-formed 56-character Stellar strkey (`G...` or `C...`).
 pub fn is_well_formed_strkey(bytes: &[u8]) -> bool {
