@@ -292,3 +292,22 @@ fn aggregated_confidence_stays_within_zero_to_one_hundred() {
         agg.min_confidence
     );
 }
+
+#[test]
+fn submit_data_rejects_future_timestamp() {
+    let env = Env::default();
+    let (_admin, oracle, client) = setup(&env);
+    let future_timestamp = OBSERVED_AT + 61;
+
+    assert_eq!(
+        contract_error(client.try_submit_data(
+            &oracle,
+            &data_type(),
+            &key(&env),
+            &30_000_000i128,
+            &100u32,
+            &future_timestamp,
+        )),
+        Error::InvalidTimestamp,
+    );
+}

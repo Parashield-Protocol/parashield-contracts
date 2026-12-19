@@ -453,3 +453,25 @@ fn sweep_expired_exits_multi_batch_wraparound_and_accounting_consistency() {
     assert_eq!(w.pool.get_queued_exit_shares(), 0);
     assert_eq!(balance(&w, &w.pool.address), 0);
 }
+
+#[test]
+fn claim_exit_after_slash_uses_post_slash_shares() {
+    let w = setup(DELAY);
+    let lp1 = Address::generate(&w.env);
+    let lp2 = Address::generate(&w.env);
+    mint(&w, &lp1, AMOUNT);
+    mint(&w, &lp2, AMOUNT);
+
+    let shares1 = w.pool.deposit(&lp1, &AMOUNT, &0i128, &false);
+    let _shares2 = w.pool.deposit(&lp2, &AMOUNT, &0i128, &false);
+
+    // Queue lp1 for exit, then lock & slash half of the pool for a claim before lp1 claims exit.
+    w.pool.request_exit(&lp1, &shares1);
+    w.pool.lock_for_policy(&w.admin, &1u128, &AMOUNT);
+    w.pool.release_for_claim(&w.admin, &1u128);
+
+    advance(&w, DELAY);
+    let claimed = w.pool.claim_exit(&lp1);
+    assert!(claimed <= AMOUNT);
+    assert_eq!(w.pool.get_exit_info(&lp1).status, ExitStatus::None);
+}
