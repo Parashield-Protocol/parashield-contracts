@@ -175,3 +175,48 @@ fn fresh_request_after_claim_starts_a_new_entry() {
     assert_eq!(info.shares, EXIT_50);
     assert_eq!(pool.get_queued_exit_shares(), EXIT_50);
 }
+
+#[test]
+fn interleaved_exit_queue_does_not_starve_a_large_withdrawer() {
+    let (env, pool, _lp, usdc) = setup();
+    let token_admin = token::StellarAssetClient::new(&env, &usdc);
+    let small_deposit = 1_000_000_0000000i128;
+    let large_deposit = 10 * small_deposit;
+    let mut exits = std::vec::Vec::new();
+
+    let mut queue_exit = |amount: i128| {
+        let provider = Address::generate(&env);
+        token_admin.mint(&provider, &amount);
+        let balance_before = token::Client::new(&env, &usdc).balance(&provider);
+        let shares = deposit(&pool, &provider, amount);
+        pool.request_exit(&provider, &shares);
+        exits.push((provider, amount, balance_before));
+    };
+
+    // Interleave a large request with smaller requests in both earlier and
+    // later LP slots, exercising the rotating scan cursor across batches.
+    for _ in 0..4 {
+        queue_exit(small_deposit);
+    }
+    queue_exit(large_deposit);
+    for _ in 0..7 {
+        queue_exit(small_deposit);
+    }
+
+    let delay = pool.get_exit_delay();
+    env.ledger().with_mut(|l| l.timestamp += delay + 1);
+
+    assert_eq!(pool.process_expired_exits(&5), 5);
+    assert_eq!(pool.process_expired_exits(&5), 5);
+    assert_eq!(pool.process_expired_exits(&5), 2);
+
+    for (provider, amount, balance_before) in exits {
+        assert_eq!(
+            token::Client::new(&env, &usdc).balance(&provider) - balance_before,
+            amount
+        );
+        assert_eq!(pool.get_exit_info(&provider).shares, 0);
+    }
+    assert_eq!(pool.get_queued_exit_shares(), 0);
+    assert_eq!(pool.get_stats().total_shares, 0);
+}

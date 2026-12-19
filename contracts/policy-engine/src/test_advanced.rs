@@ -63,6 +63,18 @@ fn setup() -> (
     (env, pe, admin, oracle, user, usdc)
 }
 
+#[test]
+#[should_panic(expected = "Error(Contract, #25)")]
+fn zero_contract_address_cannot_be_proposed_as_oracle() {
+    let (env, pe, admin, _, _, _) = setup();
+    let zero_contract = Address::from_string(&String::from_str(
+        &env,
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
+    ));
+
+    pe.propose_oracle_change(&admin, &zero_contract);
+}
+
 // ── emergency pause ────────────────────────────────────────────────────────────
 
 #[test]
