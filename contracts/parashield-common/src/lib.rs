@@ -64,84 +64,15 @@ pub const MAX_ORACLE_VERIFY_BATCH: u32 = 4;
 /// in agreement and makes an encoding change easy to update protocol-wide.
 pub const ZERO_ADDRESS: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
-// ─── Oracle data type registry ────────────────────────────────────────────────
-
-/// Canonical oracle data type names. Every contract that validates, classifies,
-/// or applies defaults to an oracle data type must use this registry so the
-/// policy-engine and oracle-verifier definitions cannot drift (#1039).
-pub const ORACLE_DATA_TYPE_WEATHER: &str = "weather";
-pub const ORACLE_DATA_TYPE_FLIGHT: &str = "flight";
-pub const ORACLE_DATA_TYPE_ONCHAIN: &str = "onchain";
-pub const ORACLE_DATA_TYPE_DEFI: &str = "defi";
-pub const ORACLE_DATA_TYPE_DISASTER: &str = "disaster";
-pub const ORACLE_DATA_TYPE_HEALTH: &str = "health";
-
-/// Data types that represent discrete events (fit Binary triggers).
-pub const EVENT_ORACLE_DATA_TYPES: [&str; 3] = [
-    ORACLE_DATA_TYPE_FLIGHT,
-    ORACLE_DATA_TYPE_DISASTER,
-    ORACLE_DATA_TYPE_HEALTH,
-];
-
-/// Data types that represent continuous measurements (fit Threshold/Parametric
-/// triggers).
-pub const MEASUREMENT_ORACLE_DATA_TYPES: [&str; 3] = [
-    ORACLE_DATA_TYPE_WEATHER,
-    ORACLE_DATA_TYPE_ONCHAIN,
-    ORACLE_DATA_TYPE_DEFI,
-];
-
-/// All default oracle data types known to the protocol.
-pub const ORACLE_DATA_TYPES: [&str; 6] = [
-    ORACLE_DATA_TYPE_WEATHER,
-    ORACLE_DATA_TYPE_FLIGHT,
-    ORACLE_DATA_TYPE_ONCHAIN,
-    ORACLE_DATA_TYPE_DEFI,
-    ORACLE_DATA_TYPE_DISASTER,
-    ORACLE_DATA_TYPE_HEALTH,
-];
-
-/// Default absolute value ceiling for each oracle data type, in 7-decimal
-/// fixed point. Used by oracle-verifier when no admin override is set.
-pub const DEFAULT_ORACLE_MAX_WEATHER: i128 = 10_000_000_000i128;
-pub const DEFAULT_ORACLE_MAX_FLIGHT: i128 = 172_800_000_000i128;
-pub const DEFAULT_ORACLE_MAX_ONCHAIN: i128 = 1_000_000_000_000_000_000_000i128;
-pub const DEFAULT_ORACLE_MAX_DEFI: i128 = 1_000_000_000_000_000_000_000i128;
-pub const DEFAULT_ORACLE_MAX_DISASTER: i128 = 100_000_000i128;
-pub const DEFAULT_ORACLE_MAX_HEALTH: i128 = 1_000_000_000i128;
-
-/// Whether `name` is a known oracle data type that represents a discrete event.
-pub fn is_event_oracle_data_type(name: &str) -> bool {
-    EVENT_ORACLE_DATA_TYPES.contains(&name)
-}
-
-/// Whether `name` is a known oracle data type that represents a continuous
-/// measurement.
-pub fn is_measurement_oracle_data_type(name: &str) -> bool {
-    MEASUREMENT_ORACLE_DATA_TYPES.contains(&name)
-}
-
-/// Whether `name` is any known oracle data type.
-pub fn is_known_oracle_data_type(name: &str) -> bool {
-    ORACLE_DATA_TYPES.contains(&name)
-}
-
-/// Default value ceiling for `name`, or `None` when the data type has no
-/// registered default.
-pub fn default_max_for_oracle_data_type(name: &str) -> Option<i128> {
-    if name == ORACLE_DATA_TYPE_WEATHER {
-        Some(DEFAULT_ORACLE_MAX_WEATHER)
-    } else if name == ORACLE_DATA_TYPE_FLIGHT {
-        Some(DEFAULT_ORACLE_MAX_FLIGHT)
-    } else if name == ORACLE_DATA_TYPE_ONCHAIN {
-        Some(DEFAULT_ORACLE_MAX_ONCHAIN)
-    } else if name == ORACLE_DATA_TYPE_DEFI {
-        Some(DEFAULT_ORACLE_MAX_DEFI)
-    } else if name == ORACLE_DATA_TYPE_DISASTER {
-        Some(DEFAULT_ORACLE_MAX_DISASTER)
-    } else if name == ORACLE_DATA_TYPE_HEALTH {
-        Some(DEFAULT_ORACLE_MAX_HEALTH)
-    } else {
-        None
+/// Returns `true` when `bytes` is a syntactically well-formed 56-character Stellar strkey (`G...` or `C...`).
+pub fn is_well_formed_strkey(bytes: &[u8]) -> bool {
+    if bytes.len() != 56 {
+        return false;
     }
+    if bytes[0] != b'G' && bytes[0] != b'C' {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| matches!(b, b'A'..=b'Z' | b'2'..=b'7'))
 }

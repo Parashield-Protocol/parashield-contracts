@@ -232,35 +232,9 @@ impl PolicyEngine {
             panic_with_error!(&env, Error::AlreadyInitialized);
         }
 
-        let admin_str = admin.to_string();
-        if admin_str.len() != 56 {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-        let mut admin_buf = [0u8; 56];
-        admin_str.copy_into_slice(&mut admin_buf);
-        if admin_buf[0] != b'G' && admin_buf[0] != b'C' {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-
-        let usdc_str = usdc_token.to_string();
-        if usdc_str.len() != 56 {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-        let mut usdc_buf = [0u8; 56];
-        usdc_str.copy_into_slice(&mut usdc_buf);
-        if usdc_buf[0] != b'C' {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-
-        let oracle_str = oracle_address.to_string();
-        if oracle_str.len() != 56 {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
-        let mut oracle_buf = [0u8; 56];
-        oracle_str.copy_into_slice(&mut oracle_buf);
-        if oracle_buf[0] != b'C' {
-            panic_with_error!(&env, Error::InvalidAddress);
-        }
+        Self::validate_stellar_address(&env, &admin, false);
+        Self::validate_stellar_address(&env, &usdc_token, true);
+        Self::validate_stellar_address(&env, &oracle_address, true);
         // Reject zero address as oracle (issue #730)
         Self::require_not_zero_address(&env, &oracle_address);
 
@@ -843,6 +817,14 @@ impl PolicyEngine {
     /// their existing decrement behaviour, so retiring a product never leaves
     /// the pool's accounting or a live product's key untouched.
     ///
+    /// Note on record retention: freeing `ProductKey` and name uniqueness does
+    /// **not** delete `StorageKey::Product(product_id)`. The product record
+    /// remains readable via `get_product(product_id)` with
+    /// `status == ProductStatus::Deprecated` so existing policies, claims, and
+    /// off-chain indexers can still inspect historical product terms; new
+    /// purchases via `buy_policy` (and variants) are rejected with
+    /// `Error::ProductNotActive`.
+    ///
     /// Emits `product_deprecated` with the released name, category and oracle
     /// key (#990). A product can be deprecated once: repeating it would release
     /// a slot that may already belong to a successor.
@@ -1300,7 +1282,12 @@ impl PolicyEngine {
 
     /// Cancel an active policy and refund the premium to the policyholder.
     /// Only the policyholder may cancel, and only while the policy is Active.
-    /// `reason` is validated to be at most 256 bytes to prevent storage exhaustion.
+    ///
+    /// `reason` is validated to be non-empty and at most 256 bytes to bound
+    /// calldata/ledger footprint. By design, `reason` is **not** persisted in
+    /// contract storage (`Policy` or otherwise) and is not duplicated in the
+    /// `policy_cancelled` event; it remains available only in the transaction's
+    /// invocation arguments for off-chain auditability.
     pub fn cancel_policy(
         env: Env,
         policyholder: Address,
@@ -1515,6 +1502,12 @@ impl PolicyEngine {
     // ── Queries ───────────────────────────────────────────────────────────────
 
     /// Return the `InsuranceProduct` for the given ID. Panics if the product does not exist.
+    ///
+    /// Intentionally returns products in any status (`Active`, `Paused`, or
+    /// `Deprecated`) so existing policies, claims, and indexers can still read
+    /// historical product metadata after deprecation; new policy purchases for
+    /// non-`Active` products are rejected by `buy_policy` with
+    /// `Error::ProductNotActive`.
     pub fn get_product(env: Env, product_id: u128) -> InsuranceProduct {
         Self::load_product(&env, product_id)
     }
@@ -2732,6 +2725,21 @@ impl PolicyEngine {
     fn require_not_zero_address(env: &Env, address: &Address) {
         let zero = Address::from_string(&soroban_sdk::String::from_str(env, ZERO_ADDRESS));
         if *address == zero {
+            panic_with_error!(env, Error::InvalidAddress);
+        }
+    }
+
+    fn validate_stellar_address(env: &Env, address: &Address, require_contract: bool) {
+        let address_str = address.to_string();
+        if address_str.len() != 56 {
+            panic_with_error!(env, Error::InvalidAddress);
+        }
+        let mut buf = [0u8; 56];
+        address_str.copy_into_slice(&mut buf);
+        if !parashield_common::is_well_formed_strkey(&buf) {
+            panic_with_error!(env, Error::InvalidAddress);
+        }
+        if require_contract && buf[0] != b'C' {
             panic_with_error!(env, Error::InvalidAddress);
         }
     }
