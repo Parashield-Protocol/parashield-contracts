@@ -5,8 +5,8 @@
 extern crate std;
 
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
-    token, vec, Address, Env, String,
+    testutils::{Address as _, Events as _, Ledger as _},
+    token, vec, Address, Env, String, Symbol, TryFromVal,
 };
 
 use crate::{
@@ -622,6 +622,45 @@ fn transfer_policy_rejects_cancelled_policy() {
     );
     pe.cancel_policy(&user, &policy_id, &soroban_sdk::Bytes::new(&env));
     pe.transfer_policy(&user, &to, &policy_id);
+}
+
+#[test]
+fn transfer_policy_self_transfer_returns_early_without_event() {
+    let (env, pe, admin, _oracle, user, usdc) = setup();
+    let other = Address::generate(&env);
+    let prod_id = pe.create_product(&admin, &basic_params(&env, &usdc));
+    let policy_id = pe.buy_policy(
+        &user,
+        &prod_id,
+        &500_0000000i128,
+        &30u32,
+        &symbol_short!("kis2606"),
+        &usdc,
+    );
+
+    // Intentional no-op: from == to returns early before emitting policy_transferred.
+    pe.transfer_policy(&user, &user, &policy_id);
+
+    assert_eq!(
+        env.events().all().len(),
+        0,
+        "self-transfer early return must not emit any event"
+    );
+    assert_eq!(pe.get_policy(&policy_id).policyholder, user);
+    let user_list = pe.get_user_policies(&user, &0u32, &10u32);
+    assert_eq!(user_list.len(), 1);
+    assert_eq!(user_list.get_unchecked(0), policy_id);
+
+    // Contrast with a real transfer, which emits the policy_transferred event.
+    pe.transfer_policy(&user, &other, &policy_id);
+    let topic = Symbol::new(&env, "policy_transferred");
+    let emitted = env.events().all().iter().any(|event| {
+        event
+            .1
+            .iter()
+            .any(|v| soroban_sdk::Symbol::try_from_val(&env, &v) == Ok(topic.clone()))
+    });
+    assert!(emitted, "real transfer must emit policy_transferred event");
 }
 
 // ── #896: oracle_key validation consistency (create_product & buy_policy) ─────

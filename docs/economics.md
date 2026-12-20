@@ -63,6 +63,38 @@ The PolicyEngine's 365-day annualized formula is the authoritative protocol stan
 - **Contract Premium**: $\lceil 15{,}000{,}000{,}000{,}000 / 3{,}650{,}000 \rceil = 4{,}109{,}590$ stroops ($= 0.4109590$ USDC)
 - **Legacy Backend (Incorrect)**: $\lceil 15{,}000{,}000{,}000{,}000 / 300{,}000 \rceil = 50{,}000{,}000$ stroops ($5.0$ USDC, ~12.17x higher)
 
+## Rounding Rules (Premium Ceiling & Refund Floor)
+
+All monetary amounts on-chain use 7-decimal fixed-point `i128` stroops (`1 USDC = 10_000_000` stroops), and rates use basis points (`1 bps = 0.01%`, `10_000 bps = 100%`). Integer arithmetic uses explicit rounding directions to protect pool solvency and prevent negative or over-100% refunds:
+
+| Operation | Contract Function | Rounding Direction | Effect on User |
+| :--- | :--- | :--- | :--- |
+| Premium collection | `PolicyEngine::buy_policy` (`compute_premium`) | **Ceiling** (round up) | Pays at most `+1` stroop above exact ratio; minimum `1` stroop |
+| Policy cancellation | `PolicyEngine::cancel_policy` | **Floor** on `earned` & `0`-stroop refund floor | Refund never `< 0` or `> premium_paid`; fractional `earned` rounds in user's favor (up to `+1` stroop) |
+| Proposal deposit refund | `GovernanceDAO::execute` | **Floor** (round down) | Receives at most exact ratio; fractional remainder retained by DAO |
+
+### Premium Ceiling (`buy_policy`)
+
+`compute_premium` rounds fractional stroops **up** via `(numerator + divisor - 1) / divisor`, where `numerator = coverage_amount * premium_rate_bps * duration_days` and `divisor = 365 * 10_000`:
+
+- **Exact division**: `1_000_000_000` stroops (`100 USDC`), `500` bps, `365` days → `50_000_000` stroops (`5.0 USDC`) with zero rounding.
+- **Fractional result**: `1_000_000_000` stroops (`100 USDC`), `500` bps, `30` days → exact `4_109_589.041...` stroops → **ceiling** `4_109_590` stroops (`+1` stroop).
+- **Small values**: `1_000` stroops, `1` bps, `1` day → `numerator = 1_000 < 3_650_000` → **ceiling** `1` stroop (prevents zero-premium policies).
+
+### Refund Floor (`cancel_policy` & `GovernanceDAO::execute`)
+
+1. **Policy Cancellation (`PolicyEngine::cancel_policy`)**:
+   - Within `COOLING_OFF_REFUND_SECONDS` (`600` seconds of `created_at`) or when `total_duration == 0`, the policyholder receives `100%` of `premium_paid`.
+   - After cooling-off, elapsed time is capped at `total_duration` (`elapsed_capped = elapsed.min(total_duration)`), earned premium uses **floor** integer division `earned = (premium_paid * elapsed_capped) / total_duration`, and `earned_clamped = earned.min(premium_paid).max(0)` ensures `refund = premium_paid - earned_clamped` is bounded to `[0, premium_paid]` with a hard **0-stroop floor**:
+     - **Expired / fully elapsed** (`elapsed >= total_duration`): `earned == premium_paid` → `refund = 0` stroops (never negative).
+     - **Fractional elapsed**: `premium_paid = 30_000_000`, `elapsed = 15 days`, `total_duration = 30 days` → `earned = 15_000_000` → `refund = 15_000_000` stroops. When `premium_paid * elapsed_capped` is not divisible by `total_duration`, `earned` floors down so the policyholder keeps the fractional stroop.
+     - **Small values**: `premium_paid = 1` stroop, `0 < elapsed < total_duration` → `earned = 0` → `refund = 1` stroop.
+2. **Proposal Deposit Refund (`GovernanceDAO::execute`)**:
+   - When a target returns `execution_bps` (`0..=10_000`), `refund_amount` uses **floor** integer division:
+     `refund_amount = (deposit / 10_000) * execution_bps + ((deposit % 10_000) * execution_bps) / 10_000`.
+   - **Exact**: `deposit = 10_000_000_000`, `execution_bps = 2_500` → `refund_amount = 2_500_000_000` (`retained_amount = 7_500_000_000`).
+   - **Fractional / small**: `deposit = 1_001`, `execution_bps = 5` → `floor(5_005 / 10_000) = 0` stroops (floored at `0`; DAO retains `1_001`).
+
 ## Claim Settlement
 
 ```
