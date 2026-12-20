@@ -222,7 +222,9 @@ enum StorageKey {
     CrossValidationTargets(Symbol),
     /// Geographic weighting multiplier in basis points for (data_type, oracle, region).
     GeoWeight(Symbol, Address, Symbol),
-    /// Whether a data_type is paused (bool). Unset = active.
+    /// Whether a data_type is paused (bool). Unset = active. This is the
+    /// per-data-source circuit breaker: `pause_data_type` / `resume_data_type`
+    /// trip and reset it, and `get_breaker_state` (#1050) reports it.
     DataTypePaused(Symbol),
     /// Number of consecutive stale submissions for an oracle/data type.
     StaleCount(Symbol, Address),
@@ -554,6 +556,19 @@ impl OracleVerifier {
             .instance()
             .get(&StorageKey::DataTypePaused(data_type))
             .unwrap_or(false)
+    }
+
+    /// Read-only view of the per-data-source circuit breaker (#1050).
+    ///
+    /// `pause_data_type` / `resume_data_type` are the breaker's trip/reset
+    /// controls, keyed per data source (data_type); this returns its current
+    /// state for a given source so off-chain monitoring can poll one typed
+    /// view instead of calling `is_data_type_paused` and re-attaching the
+    /// data_type itself. Equivalent to
+    /// `BreakerState { data_type, tripped: is_data_type_paused(data_type) }`.
+    pub fn get_breaker_state(env: Env, data_type: Symbol) -> BreakerState {
+        let tripped = Self::is_data_type_paused(env.clone(), data_type.clone());
+        BreakerState { data_type, tripped }
     }
 
     // ── Offline detection (issue #513) ───────────────────────────────────────

@@ -172,6 +172,20 @@ pub struct OracleHealth {
     pub last_submitted: u64,
 }
 
+/// Per-data-source circuit breaker state, returned by `get_breaker_state`
+/// (#1050). The breaker is the admin-controlled `pause_data_type` /
+/// `resume_data_type` switch: `tripped` mirrors `is_data_type_paused`, and
+/// `data_type` names which source the state is for, so off-chain monitoring
+/// can poll one view per source instead of re-deriving the key naming.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BreakerState {
+    pub data_type: Symbol,
+    /// True when the breaker is tripped (data_type is paused): submissions
+    /// and trigger checks for this data_type are currently refused.
+    pub tripped: bool,
+}
+
 // ─── Events ──────────────────────────────────────────────────────────────────
 
 #[contracttype]
