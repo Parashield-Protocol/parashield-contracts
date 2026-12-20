@@ -3364,6 +3364,16 @@ impl ClaimsProcessor {
         }
     }
 
+    /// Enforce the coverage ceiling whenever `claim.paid_amount` is set at
+    /// approval time, mirroring the release-time guard in `claim_payout`
+    /// (#1048) for defense in depth.
+    pub(crate) fn set_paid_amount(env: &Env, claim: &mut Claim, paid_amount: i128) {
+        if paid_amount > claim.coverage_amount {
+            panic_with_error!(env, Error::PayoutExceedsCoverage);
+        }
+        claim.paid_amount = Some(paid_amount);
+    }
+
     /// Internal settlement logic shared by single-reading and multi-reading claim flows (#683).
     fn settle_claim_with_trigger_result(
         env: &Env,
@@ -3403,8 +3413,8 @@ impl ClaimsProcessor {
 
             if effective_bps >= 10_000 {
                 // Full payment
+                Self::set_paid_amount(env, claim, claim.coverage_amount);
                 claim.status = ClaimStatus::Paid;
-                claim.paid_amount = Some(claim.coverage_amount);
                 claim.partial_payout_bps = Some(10_000);
 
                 if payout_delay > 0 {
@@ -3424,11 +3434,8 @@ impl ClaimsProcessor {
                     .and_then(|value| value.checked_add(9_999))
                     .unwrap_or_else(|| panic_with_error!(env, Error::PayoutExceedsCoverage));
                 let paid = numerator / 10_000;
-                if paid > claim.coverage_amount {
-                    panic_with_error!(env, Error::PayoutExceedsCoverage);
-                }
+                Self::set_paid_amount(env, claim, paid);
                 claim.status = ClaimStatus::PartiallyPaid;
-                claim.paid_amount = Some(paid);
                 claim.partial_payout_bps = Some(effective_bps);
 
                 if payout_delay > 0 {

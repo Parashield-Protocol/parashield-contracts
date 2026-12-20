@@ -55,6 +55,21 @@ A `Symbol` allows only `[A-Za-z0-9_]` and 32 characters, so it cannot carry `:`,
 | `kq1002606` | Kenya Airways KQ100 Jun 2026 | delay_min × 10⁷   |
 | `et3002606` | Ethiopian Airlines Jun 2026  | delay_min × 10⁷   |
 
+#### Long-Form Flight Keys (`oracle-verifier`)
+
+Long-form flight keys use the `flight:<flight_number>:<YYYY-MM-DD>` format (up to 64 bytes), for example `flight:KQ100:2026-06-15`.
+
+`oracle-verifier` validates the calendar date on any key with the `flight:` prefix:
+
+- **Structure**: Exactly three `:`-separated segments (`flight`, non-empty `<flight_number>`, and `<YYYY-MM-DD>`).
+- **Date format**: Strict 10-character `YYYY-MM-DD` with zero-padded month (`01`–`12`) and day (`01`–`31`), and a valid year (`0001`–`9999`).
+- **Calendar validity**: The day must exist in the given month and year under Gregorian calendar rules:
+  - 31 days: Jan, Mar, May, Jul, Aug, Oct, Dec
+  - 30 days: Apr, Jun, Sep, Nov
+  - February: 29 days in leap years (`year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)`), 28 days otherwise.
+- **Rejected examples**: `flight:KQ100:2026-02-31` (Feb 31 does not exist), `flight:KQ100:2026-02-29` (2026 is not a leap year), `flight:KQ100:2026-04-31`, `flight:KQ100:2026-13-01`, `flight:KQ100:2026-6-5` (missing zero-padding), `flight::2026-06-15` (empty flight number).
+- **Accepted leap-year examples**: `flight:KQ100:2024-02-29` (divisible by 4), `flight:KQ100:2000-02-29` (divisible by 400); `flight:KQ100:1900-02-29` is rejected (divisible by 100 but not 400).
+
 ### On-chain (DeFi)
 
 | Key       | Description                        | Unit              |

@@ -2527,3 +2527,117 @@ fn test_resolve_dispute_twice_fails() {
     cp.resolve_dispute(&w.admin, &claim_id);
     cp.resolve_dispute(&w.admin, &claim_id);
 }
+
+#[test]
+#[should_panic(expected = "Error(Contract, #26)")]
+fn test_set_paid_amount_rejects_above_coverage() {
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
+    let pol_id = buy_crop_policy(&w, &buyer, pid);
+
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let claim_id = cp.submit_claim(&buyer, &pol_id);
+    let mut claim = cp.get_claim(&claim_id);
+    let over_coverage = claim.coverage_amount + 1;
+
+    w.env.as_contract(&w.claims_id, || {
+        ClaimsProcessor::set_paid_amount(&w.env, &mut claim, over_coverage);
+    });
+}
+
+#[test]
+fn test_set_paid_amount_accepts_exact_coverage_boundary() {
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
+    let pol_id = buy_crop_policy(&w, &buyer, pid);
+
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let claim_id = cp.submit_claim(&buyer, &pol_id);
+    let mut claim = cp.get_claim(&claim_id);
+    let exact_coverage = claim.coverage_amount;
+
+    w.env.as_contract(&w.claims_id, || {
+        ClaimsProcessor::set_paid_amount(&w.env, &mut claim, exact_coverage);
+    });
+
+    assert_eq!(claim.paid_amount, Some(exact_coverage));
+    assert_eq!(claim.status, ClaimStatus::Pending);
+}
+
+#[test]
+fn test_approval_normal_and_partial_payout_within_coverage() {
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer1 = Address::generate(&w.env);
+    let buyer2 = Address::generate(&w.env);
+    let pol_id1 = buy_crop_policy(&w, &buyer1, pid);
+    let pol_id2 = buy_crop_policy(&w, &buyer2, pid);
+    submit_rainfall(&w, 20_000_000);
+
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    let claim_id1 = cp.submit_claim(&buyer1, &pol_id1);
+    let claim_id2 = cp.submit_claim(&buyer2, &pol_id2);
+
+    // Full approval at exact coverage boundary
+    assert_eq!(
+        cp.process_claim(&w.keeper, &claim_id1, &None),
+        ClaimResult::Paid
+    );
+    let c1 = cp.get_claim(&claim_id1);
+    assert_eq!(c1.status, ClaimStatus::Paid);
+    assert_eq!(c1.paid_amount, Some(c1.coverage_amount));
+
+    // Partial approval (50%)
+    assert_eq!(
+        cp.process_claim(&w.keeper, &claim_id2, &Some(5_000u32)),
+        ClaimResult::PartiallyPaid
+    );
+    let c2 = cp.get_claim(&claim_id2);
+    assert_eq!(c2.status, ClaimStatus::PartiallyPaid);
+    assert_eq!(c2.paid_amount, Some(c2.coverage_amount / 2));
+}
+
+#[test]
+fn test_release_rejects_paid_amount_above_coverage_and_preserves_state() {
+    let w = deploy();
+    let pid = create_crop_product(&w);
+    let buyer = Address::generate(&w.env);
+    let pol_id = buy_crop_policy(&w, &buyer, pid);
+    submit_rainfall(&w, 20_000_000);
+
+    let cp = ClaimsProcessorClient::new(&w.env, &w.claims_id);
+    cp.set_payout_delay(&w.admin, &60u64);
+    let claim_id = cp.submit_claim(&buyer, &pol_id);
+    assert_eq!(
+        cp.process_claim(&w.keeper, &claim_id, &None),
+        ClaimResult::Paid
+    );
+
+    // Simulate corrupted paid_amount > coverage_amount in storage before release
+    w.env.as_contract(&w.claims_id, || {
+        let mut stored: Claim = w
+            .env
+            .storage()
+            .persistent()
+            .get(&StorageKey::Claim(claim_id))
+            .unwrap();
+        stored.paid_amount = Some(stored.coverage_amount + 1);
+        w.env
+            .storage()
+            .persistent()
+            .set(&StorageKey::Claim(claim_id), &stored);
+    });
+
+    w.env.ledger().set_timestamp(NOW + 120);
+    let before = cp.get_claim(&claim_id);
+    let res = cp.try_claim_payout(&claim_id);
+    assert!(res.is_err());
+
+    // Rejected release leaves claim state unchanged (payout_ready_at still set)
+    let after = cp.get_claim(&claim_id);
+    assert_eq!(after.status, before.status);
+    assert_eq!(after.paid_amount, before.paid_amount);
+    assert_eq!(after.payout_ready_at, before.payout_ready_at);
+}

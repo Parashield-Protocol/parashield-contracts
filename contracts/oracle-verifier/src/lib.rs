@@ -3917,13 +3917,74 @@ impl OracleVerifier {
     }
 
     /// Reject a submission `key` that is empty or longer than [`MAX_KEY_LEN`]
-    /// (issue #565). Panics with `InvalidSymbolLength`.
+    /// (issue #565), or a long-form `flight:<flight_number>:<YYYY-MM-DD>` key
+    /// with a malformed or impossible calendar date such as `2026-02-31` (#1047).
     ///
     /// Applied by every entry point that writes a `(data_type, key)` storage
-    /// entry, so a key is bounded before it can be persisted rather than after.
+    /// entry, so a key is bounded and validated before it can be persisted.
     fn validate_key_len(env: &Env, key: &String) {
         if key.is_empty() || key.len() > MAX_KEY_LEN {
             panic_with_error!(env, Error::InvalidSymbolLength);
+        }
+        Self::validate_flight_key_date(env, key);
+    }
+
+    /// Validate that any `flight:`-prefixed key follows
+    /// `flight:<flight_number>:<YYYY-MM-DD>` with a valid Gregorian date.
+    pub(crate) fn validate_flight_key_date(env: &Env, key: &String) {
+        let len = key.len() as usize;
+        if len < 7 {
+            return;
+        }
+        let mut buf = [0u8; MAX_KEY_LEN as usize];
+        key.copy_into_slice(&mut buf[..len]);
+        let bytes = &buf[..len];
+        if !bytes.starts_with(b"flight:") {
+            return;
+        }
+
+        // Must have exactly three ':'-separated segments: flight, flight_number, YYYY-MM-DD
+        let rest = &bytes[7..];
+        let mut colon_pos = None;
+        for (i, &b) in rest.iter().enumerate() {
+            if b == b':' {
+                if colon_pos.is_some() {
+                    panic_with_error!(env, Error::InvalidInput);
+                }
+                colon_pos = Some(i);
+            }
+        }
+        let sep = match colon_pos {
+            Some(pos) if pos > 0 => pos,
+            _ => panic_with_error!(env, Error::InvalidInput),
+        };
+        let date = &rest[sep + 1..];
+        if date.len() != 10 || date[4] != b'-' || date[7] != b'-' {
+            panic_with_error!(env, Error::InvalidInput);
+        }
+
+        let year = parse_ascii_u32(env, &date[0..4]);
+        let month = parse_ascii_u32(env, &date[5..7]);
+        let day = parse_ascii_u32(env, &date[8..10]);
+
+        if year == 0 || !(1..=12).contains(&month) {
+            panic_with_error!(env, Error::InvalidInput);
+        }
+        let max_day = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => {
+                let is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+                if is_leap {
+                    29
+                } else {
+                    28
+                }
+            }
+            _ => unreachable!(),
+        };
+        if day == 0 || day > max_day {
+            panic_with_error!(env, Error::InvalidInput);
         }
     }
 
@@ -4521,6 +4582,17 @@ impl OracleVerifier {
 
         (lower, upper)
     }
+}
+
+fn parse_ascii_u32(env: &Env, digits: &[u8]) -> u32 {
+    let mut acc: u32 = 0;
+    for &b in digits {
+        if !b.is_ascii_digit() {
+            panic_with_error!(env, Error::InvalidInput);
+        }
+        acc = acc * 10 + u32::from(b - b'0');
+    }
+    acc
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────

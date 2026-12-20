@@ -2214,3 +2214,69 @@ fn test_batch_submit_data_empty_batch_is_noop() {
     let empty: soroban_sdk::Vec<(String, i128, u32, u64)> = soroban_sdk::Vec::new(&env);
     client.batch_submit_data(&oracle, &weather(), &empty);
 }
+
+#[test]
+fn test_flight_key_date_validation_valid_and_leap_years() {
+    let (env, admin, contract_id) = setup();
+    let client = OracleVerifierClient::new(&env, &contract_id);
+    let oracle = Address::generate(&env);
+    client.add_oracle(&admin, &oracle, &flight(), &90u32);
+    client.set_min_submit_interval(&admin, &0u64);
+
+    let now = env.ledger().timestamp();
+    let valid_keys = [
+        "flight:KQ100:2026-06-15",
+        "flight:KQ100:2026-01-31",
+        "flight:KQ100:2026-04-30",
+        "flight:KQ100:2024-02-29", // leap year (divisible by 4)
+        "flight:KQ100:2000-02-29", // leap year (divisible by 400)
+        "flight:ET300:2026-02-28",
+        "kq1002606",
+    ];
+    for (idx, k) in valid_keys.iter().enumerate() {
+        let key = String::from_str(&env, k);
+        client.submit_data(
+            &oracle,
+            &flight(),
+            &key,
+            &15_000_000i128,
+            &90u32,
+            &(now + idx as u64),
+        );
+    }
+}
+
+#[test]
+fn test_flight_key_date_validation_rejects_impossible_and_malformed_dates() {
+    let (env, admin, contract_id) = setup();
+    let client = OracleVerifierClient::new(&env, &contract_id);
+    let oracle = Address::generate(&env);
+    client.add_oracle(&admin, &oracle, &flight(), &90u32);
+    client.set_min_submit_interval(&admin, &0u64);
+
+    let now = env.ledger().timestamp();
+    let invalid_keys = [
+        "flight:KQ100:2026-02-31", // Feb 31 impossible
+        "flight:KQ100:2026-02-29", // 2026 not a leap year
+        "flight:KQ100:1900-02-29", // 1900 divisible by 100, not 400
+        "flight:KQ100:2026-04-31", // April has 30 days
+        "flight:KQ100:2026-13-01", // month 13
+        "flight:KQ100:2026-00-10", // month 00
+        "flight:KQ100:2026-06-00", // day 00
+        "flight:KQ100:0000-01-01", // year 0000
+        "flight:KQ100:2026-6-5",   // missing zero-padding
+        "flight:KQ100:2026/06/15", // wrong separator
+        "flight:KQ100",            // missing date segment
+        "flight::2026-06-15",      // empty flight number
+        "flight:KQ100:2026-06-15:extra",
+    ];
+    for k in invalid_keys {
+        let key = String::from_str(&env, k);
+        let res = client.try_submit_data(&oracle, &flight(), &key, &15_000_000i128, &90u32, &now);
+        assert_eq!(
+            res,
+            Err(Ok(Error::InvalidInput.into())),
+            "expected rejection for {k}"
+        );
+    }
+}
