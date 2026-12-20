@@ -409,3 +409,62 @@ fn counters_never_underflow_when_legacy_policy_deactivated_before_backfill() {
     assert_eq!(stats.total_policies, 1);
     assert_eq!(stats.active_policies, 0);
 }
+
+#[test]
+fn backfill_product_stats_empty_store_returns_zero() {
+    let env = Env::default();
+    let f = setup(&env);
+
+    assert_eq!(f.client.backfill_product_stats(&f.admin, &1u128, &10u32), 0);
+}
+
+#[test]
+fn backfill_product_stats_double_call_returns_zero_second_time() {
+    let env = Env::default();
+    let f = setup(&env);
+
+    let prod = create_product(&f, symbol_short!("dbl_p"), symbol_short!("dbl2601"), 500);
+    let holder = Address::generate(&env);
+
+    env.as_contract(&f.contract_id, || {
+        for (pid, status) in [
+            (1u128, PolicyStatus::Active),
+            (2u128, PolicyStatus::Claimed),
+            (3u128, PolicyStatus::Active),
+        ] {
+            let policy = Policy {
+                id: pid,
+                product_id: prod,
+                policyholder: holder.clone(),
+                coverage_amount: COVERAGE,
+                premium_paid: 4_109_590,
+                oracle_key: symbol_short!("dbl2601"),
+                oracle_data_type: symbol_short!("weather"),
+                trigger_threshold: 50_000_000,
+                trigger_comparison: TriggerComparison::LessThan,
+                start_time: START_TS,
+                end_time: START_TS + 30 * 86_400,
+                status,
+                created_at: START_TS,
+            };
+            env.storage()
+                .persistent()
+                .set(&StorageKey::Policy(pid), &policy);
+        }
+        env.storage()
+            .instance()
+            .set(&StorageKey::NextPolicyId, &4u128);
+    });
+
+    let first_count = f.client.backfill_product_stats(&f.admin, &1u128, &10u32);
+    assert_eq!(first_count, 3);
+    let stats_after_first = f.client.get_product_stats(&prod);
+    assert_eq!(stats_after_first.total_policies, 3);
+    assert_eq!(stats_after_first.active_policies, 2);
+
+    // Calling backfill_product_stats a second time with the same range must return 0
+    // and leave all counters unchanged.
+    let second_count = f.client.backfill_product_stats(&f.admin, &1u128, &10u32);
+    assert_eq!(second_count, 0);
+    assert_eq!(f.client.get_product_stats(&prod), stats_after_first);
+}
