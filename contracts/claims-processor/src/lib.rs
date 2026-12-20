@@ -2814,6 +2814,11 @@ impl ClaimsProcessor {
     /// once with any `FraudConfig` turns it on for every subsequent
     /// `submit_claim`.
     ///
+    /// History (issue #1056): this call only affects submissions made after
+    /// it succeeds. Claims already processed keep the `FraudRecord` flags and
+    /// score written when they were submitted; changing the config never
+    /// rewrites past claims.
+    ///
     /// Bounds enforced:
     /// - `fraud_threshold_score <= MAX_FRAUD_SCORE`
     ///
