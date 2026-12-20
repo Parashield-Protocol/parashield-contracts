@@ -1090,6 +1090,9 @@ impl PolicyEngine {
         ids
     }
 
+    /// Privileged set (issue #1054): the admin, oracle, oracle guardian and
+    /// claims processor addresses are rejected by this path. The multisig
+    /// `Guardians` list is not part of this set and is not checked here.
     fn buy_policy_inner(
         env: &Env,
         buyer: &Address,
