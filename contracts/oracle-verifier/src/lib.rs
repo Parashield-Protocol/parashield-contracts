@@ -228,8 +228,12 @@ enum StorageKey {
     DataTypePaused(Symbol),
     /// Number of consecutive stale submissions for an oracle/data type.
     StaleCount(Symbol, Address),
-    /// Consecutive stale submissions required before penalties apply.
+    /// Consecutive stale submissions required before penalties apply (global default).
     StaleThreshold,
+    /// Per-data-type override for stale threshold (u32). Falls back to global
+    /// `StaleThreshold` when unset. Different data types may need different
+    /// staleness tolerances (e.g., flight data vs rainfall data).
+    DataTypeStaleThreshold(Symbol),
     /// Stake amount slashed after the stale threshold is reached.
     StaleSlashAmount,
     /// Reputation points removed after the stale threshold is reached.
@@ -2169,6 +2173,48 @@ impl OracleVerifier {
             .unwrap_or(0)
     }
 
+    /// Set a per-data-type stale-submission threshold override.
+    /// Different data types may require different staleness tolerances.
+    /// For example, flight data may need a lower threshold than rainfall data
+    /// because flight updates are more frequent.
+    ///
+    /// When set, this overrides the global `StaleThreshold` for the specified
+    /// data type. When unset (or set to 0), the global threshold is used.
+    /// Admin-only.
+    pub fn set_data_type_stale_threshold(
+        env: Env,
+        admin: Address,
+        data_type: Symbol,
+        threshold: u32,
+    ) {
+        Self::require_admin(&env, &admin);
+        let key = StorageKey::DataTypeStaleThreshold(data_type.clone());
+        env.storage().instance().set(&key, &threshold);
+        env.events().publish(
+            (Symbol::new(&env, "data_type_stale_threshold_updated"),),
+            DataTypeStaleThresholdUpdated {
+                data_type,
+                threshold,
+            },
+        );
+    }
+
+    /// Get the effective stale threshold for a data type.
+    /// Returns the per-type override if set, otherwise falls back to the
+    /// global stale threshold. If neither is set, returns 0 (disabled).
+    pub fn get_data_type_stale_threshold(env: Env, data_type: Symbol) -> u32 {
+        let key = StorageKey::DataTypeStaleThreshold(data_type.clone());
+        let per_type: Option<u32> = env.storage().instance().get(&key);
+
+        // If per-type threshold is explicitly set (even to 0), use it
+        if let Some(threshold) = per_type {
+            return threshold;
+        }
+
+        // Otherwise fall back to global threshold
+        Self::get_stale_threshold(env)
+    }
+
     /// Stake amount subtracted from an oracle's stake when the stale-
     /// submission threshold is reached. Capped by the oracle's current stake
     /// at the call site, so a large amount here never panics on a low-stake
@@ -2302,11 +2348,7 @@ impl OracleVerifier {
             },
         );
 
-        let threshold: u32 = env
-            .storage()
-            .instance()
-            .get(&StorageKey::StaleThreshold)
-            .unwrap_or(0);
+        let threshold: u32 = Self::get_data_type_stale_threshold(env.clone(), data_type.clone());
         // `threshold == 0` keeps the feature off entirely — even the count
         // still ticks (so the read-only `get_stale_count` telemetry works),
         // but no penalty ever fires.
