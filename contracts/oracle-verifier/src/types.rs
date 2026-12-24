@@ -657,6 +657,13 @@ pub struct StaleThresholdUpdated {
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DataTypeStaleThresholdUpdated {
+    pub data_type: Symbol,
+    pub threshold: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StaleSlashAmountUpdated {
     pub amount: i128,
 }
